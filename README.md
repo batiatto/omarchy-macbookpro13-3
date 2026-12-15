@@ -141,8 +141,51 @@ sudo scripts/touchbar-fnmode.sh 3   # only media keys
 `/sys/bus/hid/drivers/apple-touchbar/0003:*/`. The default is off after 300 s, and any key or touch
 wakes it.
 
-Fully custom buttons (your own icons and actions) would need the T1 in its display USB
-configuration with `appletbdrm` and a renderer such as `tiny-dfr`. On the T1 that is untested.
+## Your own Touch Bar: `tb` (images, video, custom keys)
+
+The T1 has a second USB configuration ("config 2") in which the Touch Bar is a **plain
+2170×60 display** plus a touch panel. Apple's strip does not exist there; you draw every pixel.
+`tb/tb` drives it from userspace (libusb, no kernel driver), with ffmpeg doing the rendering.
+
+![tb preview](tb/assets/preview.png)
+
+```bash
+sudo tb/setup-tb.sh          # install + enable tb.service (replaces Apple's strip, survives reboot)
+```
+
+The always-on service (`tb daemon`):
+
+- **Media controls** by default: esc | brightness −/+ | keyboard backlight −/+ | ⏮ ⏯ ⏭ | mute vol− vol+
+  (holding a key auto-repeats; Omarchy already binds all these keys)
+- **Fn** toggles to **esc | F1 … F12** and back
+- after **20 s idle** (no keyboard, trackpad or Touch Bar input) a **carousel** of logos/text
+  slides by; any input brings the controls back (`IDLE=30 sudo tb/setup-tb.sh` to change it)
+- **ESC is always there** and always works, including during the carousel
+
+One-off commands (they pause the service while running):
+
+```bash
+sudo tb play video.mp4 --loop     # any video/GIF ffmpeg reads, ESC stays on the left
+sudo tb image picture.png
+sudo tb text "hello from Linux"   # scrolling text
+sudo tb carousel                  # the carousel only
+sudo tb test                      # test pattern
+sudo tb touch                     # raw touch events, for calibration
+sudo tb restore                   # back to Apple's strip (until next boot)
+```
+
+Edit the slides in `tb/build-assets.sh` and re-run it, then `sudo tb/setup-tb.sh`.
+
+**How the display works** (found with `tools/tb-display-probe.py`): the protocol is the one the
+kernel's `appletbdrm` uses for T2 Macs (`GINF`, `REDY`, `CLRD`, frame request with footer,
+`UDCL` acknowledgement) on interface 3 of config 2. The differences on the T1: right after the
+configuration switch it sends an extra message, which makes the unmodified kernel driver fail its
+probe. It also reports 2170×60 but, like the T2, takes the pixels in **portrait order**:
+one 60-pixel BGR column per position along the bar (`transpose=clock`). Touch input arrives as the
+"Apple Inc. iBridge Touchpad" (hid-generic, `ABS_X` + `BTN_TOUCH`). Fn comes from the SPI keyboard
+(`KEY_FN`). Keys are sent through a uinput virtual keyboard.
+
+The logos in `tb/assets*` are © their owners (Omarchy, FPA-Labs), used here as an example.
 
 ## Bonus: speakers and microphone (Cirrus CS8409)
 
@@ -169,6 +212,8 @@ your clone. A symlink into `/tmp` is a common way for this driver to break after
 - If the driver ever causes trouble at boot, add `modprobe.blacklist=apple_ibridge,apple_touchbar`
   to the kernel command line.
 - T1 files on EFI: delete `EFI/APPLE/EMBEDDEDOS` (the T1 goes back to recovery; Linux is unaffected).
+- tb: `sudo systemctl disable --now tb && sudo systemctl enable t1-touchbar && sudo tb restore`,
+  then remove `/etc/systemd/system/tb.service`, `/usr/local/lib/tb`, `/usr/local/bin/tb`.
 - Audio: `sudo dkms remove snd_hda_macbookpro/0.1 --all && sudo rm -rf /usr/src/snd_hda_macbookpro-0.1`, then reboot.
 
 ## Credits
@@ -181,6 +226,7 @@ your clone. A symlink into `/tmp` is a common way for this driver to break after
 - [nohzafk/omarchy-macbookpro-t1](https://github.com/nohzafk/omarchy-macbookpro-t1) and
   [mythopoeic/macbookpro14-3-linux](https://github.com/mythopoeic/macbookpro14-3-linux) for the
   T1 diagnosis and the external-macOS route.
+- **Kerem Karabay** — the kernel's `appletbdrm` (T2 Touch Bar display), whose protocol `tb` speaks.
 - [libimobiledevice](https://github.com/libimobiledevice) and
   [hfsfuse](https://github.com/0x09/hfsfuse) (used to read the restore ramdisk).
 

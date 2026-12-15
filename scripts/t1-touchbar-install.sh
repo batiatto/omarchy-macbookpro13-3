@@ -25,9 +25,9 @@ install -m644 "$REPO/packaging/99-ibridge.rules" /etc/udev/rules.d/99-ibridge.ru
 cat > /etc/udev/rules.d/99-ibridge-hid-rebind.rules <<'EOF'
 # hid-generic / hid-sensor-hub race apple-ibridge-hid for the T1 iBridge (05ac:8600)
 # HID interfaces; the Touch Bar needs BOTH on apple-ibridge-hid.
-ACTION=="bind", SUBSYSTEM=="hid", ENV{HID_ID}=="0003:000005AC:00008600", DRIVER=="hid-generic", \
+ACTION=="bind", SUBSYSTEM=="hid", ENV{HID_ID}=="0003:000005AC:00008600", DRIVER=="hid-generic", ATTRS{idProduct}=="8600", ATTRS{bConfigurationValue}=="1", \
   RUN+="/bin/sh -c 'echo %k > /sys/bus/hid/drivers/hid-generic/unbind; echo %k > /sys/bus/hid/drivers/apple-ibridge-hid/bind'"
-ACTION=="bind", SUBSYSTEM=="hid", ENV{HID_ID}=="0003:000005AC:00008600", DRIVER=="hid-sensor-hub", \
+ACTION=="bind", SUBSYSTEM=="hid", ENV{HID_ID}=="0003:000005AC:00008600", DRIVER=="hid-sensor-hub", ATTRS{idProduct}=="8600", ATTRS{bConfigurationValue}=="1", \
   RUN+="/bin/sh -c 'echo %k > /sys/bus/hid/drivers/hid-sensor-hub/unbind; echo %k > /sys/bus/hid/drivers/apple-ibridge-hid/bind'"
 EOF
 udevadm control --reload
