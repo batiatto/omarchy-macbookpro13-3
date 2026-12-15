@@ -12,6 +12,8 @@ Linux alone, even after macOS was wiped and the T1 is stuck in recovery (`05ac:1
 | Custom Touch Bar | ✅ media keys, Fn → F1–F12, carousel, video | [`tb`](#your-own-touch-bar-tb-images-video-custom-keys) |
 | Speakers and microphone | ✅ | [`audio/`](#bonus-speakers-and-microphone-cirrus-cs8409) |
 | Intel GPU for the internal display, AMD powered off | ✅ less heat, more battery | [`scripts/macbook-gpu.sh`](#intel-gpu-instead-of-the-amd-radeon) |
+| Suspend (sleep / lid close) | ✅ with the fix; ⚠️ the Touch Bar stays dark until the next reboot | [`scripts/macbook-suspend-fix.sh`](#suspend-sleep) |
+| Hibernation | ❌ hangs while entering it | — |
 | Keyboard, trackpad, keyboard backlight, Wi-Fi, Bluetooth, Thunderbolt 3, NVMe | ✅ work out of the box | — |
 | Touch ID | ❌ not possible on Linux (lives inside the T1's secure enclave) | — |
 
@@ -296,6 +298,34 @@ next boot disables the service.
 **Trade-off:** on this model the USB-C/Thunderbolt display outputs are most likely wired to the
 AMD, so external monitors need `sudo scripts/macbook-gpu.sh amd` and a reboot.
 
+## Suspend (sleep)
+
+Out of the box, a MacBookPro13,3 running this setup goes to sleep and **never wakes**:
+the screen stays black and only a forced power-off helps. Two things cause it:
+
+1. **The T1 hangs the suspend.** With the T1 attached to USB, the kernel freezes in the
+   platform stage of suspend (found with `/sys/power/pm_test`; see
+   [`scripts/macbook-suspend-test.sh`](scripts/macbook-suspend-test.sh)). The fix detaches the
+   T1 just before sleeping, and after waking power-cycles its USB port so it enumerates again
+   (it comes back unable to take a configuration, `error -71`). `tb` is stopped and started around it.
+2. **Omarchy's NVMe fix misses the SSD on the 15-inch.** `omarchy-nvme-suspend-fix.service`
+   writes `d3cold_allowed=0` to PCI `0000:01:00.0`, the SSD on 13-inch models, but on the
+   15-inch that address is the AMD GPU; the SSD is `0000:02:00.0`. The fix finds the SSD by driver.
+
+After waking, the SPI trackpad driver (`applespi`) is reloaded, because it can come back
+reading corrupted packets (no pointer).
+
+```bash
+sudo scripts/macbook-suspend-fix.sh install   # macbook-nvme-d3cold.service + macbook-sleep.service
+scripts/macbook-suspend-fix.sh status
+```
+
+**Known limitation:** after waking, the Touch Bar stays **dark until the next reboot**. The T1
+is back on USB and `tb` runs, but the strip's panel has no power: it is switched on by the ACPI
+method `ASOC.SOCW(1)`, which hard-freezes T1 Macs and is therefore never called (the driver's
+`skip_acpi_power=1`). The keyboard's F-keys and media keys work as usual. Hibernation does not
+work either: it hangs on entry.
+
 ## Undo
 
 - Driver: `sudo systemctl disable t1-touchbar.service`, `sudo dkms remove apple-ib-drv/0.1 --all`,
@@ -306,6 +336,7 @@ AMD, so external monitors need `sudo scripts/macbook-gpu.sh amd` and a reboot.
 - GPU: `sudo scripts/macbook-gpu.sh amd`, then reboot.
 - tb: `sudo systemctl disable --now tb && sudo systemctl enable t1-touchbar && sudo tb restore`,
   then remove `/etc/systemd/system/tb.service`, `/usr/local/lib/tb`, `/usr/local/bin/tb`.
+- Suspend fix: `sudo scripts/macbook-suspend-fix.sh remove`.
 - Audio: `sudo dkms remove snd_hda_macbookpro/0.1 --all && sudo rm -rf /usr/src/snd_hda_macbookpro-0.1`, then reboot.
 
 ## Credits
