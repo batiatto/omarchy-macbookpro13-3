@@ -122,6 +122,28 @@ driver is configured with `skip_acpi_power=1`.
 All of it is opt-in via environment variables; see `patches/idevicerestore/` and `src/t1.h` in
 the patched tree.
 
+## Customizing the Touch Bar
+
+The T1 firmware draws Apple's standard strip (Esc, brightness, volume, media, F1–F12). The driver
+lets you choose what it shows by default and when it turns off.
+
+**Fn mode**, live and persistent (`/etc/modprobe.d/apple-touchbar.conf`):
+
+```bash
+sudo scripts/touchbar-fnmode.sh 2   # F1-F12 by default, hold Fn for brightness/volume/media
+sudo scripts/touchbar-fnmode.sh 1   # media by default, hold Fn for F1-F12 (driver default, like macOS)
+sudo scripts/touchbar-fnmode.sh 0   # only F1-F12
+sudo scripts/touchbar-fnmode.sh 3   # only media keys
+```
+
+**Timeouts** (seconds): add `idle_timeout=` (turn off; `-1` = never) and `dim_timeout=`
+(`-2` = automatic) to the same `options apple_touchbar` line, or write them live to
+`/sys/bus/hid/drivers/apple-touchbar/0003:*/`. The default is off after 300 s, and any key or touch
+wakes it.
+
+Fully custom buttons (your own icons and actions) would need the T1 in its display USB
+configuration with `appletbdrm` and a renderer such as `tiny-dfr`. On the T1 that is untested.
+
 ## Bonus: speakers and microphone (Cirrus CS8409)
 
 These MacBook Pros use a Cirrus Logic CS8409 audio bridge. The kernel's built-in driver
