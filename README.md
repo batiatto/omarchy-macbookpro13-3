@@ -327,6 +327,10 @@ method `ASOC.SOCW(1)`, which hard-freezes T1 Macs and is therefore never called 
 keyboard has no physical top row. Hibernation does not
 work either: it hangs on entry.
 
+**Backup Escape:** `scripts/macbook-esc-key.sh install` (as your user, no sudo) makes
+**Alt + the key left of 1** (`` ` `` on US layouts, `º` on Spanish) send Escape. It adds a marked
+block to `~/.config/hypr/bindings.lua`; `scripts/macbook-esc-key.sh remove` takes it out.
+
 ## Undo
 
 - Driver: `sudo systemctl disable t1-touchbar.service`, `sudo dkms remove apple-ib-drv/0.1 --all`,
@@ -337,7 +341,7 @@ work either: it hangs on entry.
 - GPU: `sudo scripts/macbook-gpu.sh amd`, then reboot.
 - tb: `sudo systemctl disable --now tb && sudo systemctl enable t1-touchbar && sudo tb restore`,
   then remove `/etc/systemd/system/tb.service`, `/usr/local/lib/tb`, `/usr/local/bin/tb`.
-- Suspend fix: `sudo scripts/macbook-suspend-fix.sh remove`.
+- Suspend fix: `sudo scripts/macbook-suspend-fix.sh remove`; backup Escape: `scripts/macbook-esc-key.sh remove`.
 - Audio: `sudo dkms remove snd_hda_macbookpro/0.1 --all && sudo rm -rf /usr/src/snd_hda_macbookpro-0.1`, then reboot.
 
 ## Credits
