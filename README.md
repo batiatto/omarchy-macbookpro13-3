@@ -36,7 +36,15 @@ your chip, boots it, and installs it on the EFI partition so it survives reboots
   T1-only restore, in-memory FDR, saving the personalized boot image, the final memboot step).
 - `scripts/` — setup, every stage of the procedure, Touch Bar driver install, persistence.
 - `tools/` — small helpers (PBZX decoder, IM4P payload extractor, a Thumb disassembly annotator
-  used to find out how the T1 restore daemon picks its FDR client).
+  used to find out how the T1 restore daemon picks its FDR client) and the Touch Bar display
+  probes (`tb-display-probe.py`, `tb-display-experiment.sh`, `usbdesc.py`).
+- `tb/` — `tb`, your own Touch Bar: media keys, Fn → F1–F12, carousel, images, video.
+- `audio/` — speakers and microphone (Cirrus CS8409) for kernel 7.3+.
+
+The kernel drivers themselves are fetched from upstream at tested commits:
+[AJ-dev-i60/t1-touchbar](https://github.com/AJ-dev-i60/t1-touchbar) `20d65c7` (by `scripts/setup.sh`)
+and [davidjo/snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbookpro) `1931615`
+(by `audio/install.sh`). Both are installed with DKMS, so they rebuild on kernel updates.
 
 **Not included, on purpose:** Apple's firmware (the setup downloads it from Apple and checks its
 SHA-256) and anything device-specific. `FDRData`, `combined.memboot` and AP tickets are bound to
@@ -51,6 +59,10 @@ SHA-256) and anything device-specific. `FDRData`, `combined.memboot` and AP tick
 - Internet access (Apple's signing server and FDR servers are contacted).
 - AC power, and no suspend while a stage is running.
 - **No system `usbmuxd` running** (stop it first if you have one).
+- Optional extras: `tb` needs `ffmpeg`, `imagemagick`, `librsvg` (only to rebuild the slides),
+  `libusb` and a Nerd Font (`ttf-jetbrains-mono-nerd`; Omarchy ships it). Audio needs `wget`,
+  `patch` and the kernel headers, plus internet access when the kernel is updated, because it
+  downloads that kernel's source.
 
 ## Procedure
 
@@ -77,6 +89,27 @@ sudo scripts/t1-persist.sh            # copy the proven files to EFI + load the 
 
 Then reboot. The Mac firmware loads the T1 from the EFI partition and the driver starts late in
 boot.
+
+**Back up your personal T1 files now.** `FDRData` and `combined.preflight.memboot` are unique to
+your chip. If they are lost (for example, a reinstall wipes the EFI partition), you must repeat the
+restore, which only works for as long as Apple still signs the firmware. Keep an encrypted copy
+off the machine, and never publish it:
+
+```bash
+sudo tar -C /var/lib/t1-touchbar -czf - private | gpg -c -o ~/t1-private-backup.tar.gz.gpg
+# restore later: gpg -d t1-private-backup.tar.gz.gpg | sudo tar -C /var/lib/t1-touchbar -xzf -
+#                then: sudo scripts/t1-persist.sh
+```
+
+**Then pick what the bar shows** (all optional):
+
+| You want | Run |
+|---|---|
+| Apple's standard strip, F-keys by default | `sudo scripts/touchbar-fnmode.sh 2` ([details](#customizing-the-touch-bar)) |
+| Your own bar: media keys, Fn → F1–F12, carousel, video | `sudo tb/setup-tb.sh` ([details](#your-own-touch-bar-tb-images-video-custom-keys)) |
+| Working speakers and microphone | `sudo audio/install.sh`, then reboot ([details](#bonus-speakers-and-microphone-cirrus-cs8409)) |
+
+The Fn-mode settings only apply to Apple's strip. `tb` replaces it.
 
 Stop at any stage that does not report success. Nothing is written to the EFI partition until
 `t1-persist.sh`, and that only runs after the image has booted live.

@@ -10,8 +10,15 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 IDLE="${IDLE:-20}"
 
+missing=""
+for c in python3 ffmpeg magick fc-match systemctl; do command -v $c >/dev/null || missing="$missing $c"; done
+ldconfig -p | grep -q 'libusb-1.0.so.0' || missing="$missing libusb"
+fc-list | grep -qi 'nerd font' || echo "warning: no Nerd Font found; button icons need one (ttf-jetbrains-mono-nerd)"
+[ -z "$missing" ] || { echo "missing:$missing  (Arch: pacman -S python ffmpeg imagemagick libusb fontconfig)"; exit 1; }
+[ -e /dev/uinput ] || modprobe uinput
+
 R=/etc/udev/rules.d/99-ibridge-hid-rebind.rules
-if ! grep -q 'ATTRS{idProduct}=="8600", ATTRS{bConfigurationValue}' "$R"; then
+if [ -f "$R" ] && ! grep -q 'ATTRS{idProduct}=="8600", ATTRS{bConfigurationValue}' "$R"; then
   cp "$R" "$R.bak.$(date +%s)"
   sed -i 's/ ATTRS{bConfigurationValue}=="1",//' "$R"
   sed -i 's/DRIVER=="hid-generic", \\/DRIVER=="hid-generic", ATTRS{idProduct}=="8600", ATTRS{bConfigurationValue}=="1", \\/; s/DRIVER=="hid-sensor-hub", \\/DRIVER=="hid-sensor-hub", ATTRS{idProduct}=="8600", ATTRS{bConfigurationValue}=="1", \\/' "$R"

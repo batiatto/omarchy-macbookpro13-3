@@ -34,7 +34,19 @@ import time
 W, H, BPP = 2170, 60, 3
 VID, PID, IFACE, EP_OUT, EP_IN = 0x05AC, 0x8600, 3, 0x02, 0x85
 HERE = os.path.dirname(os.path.realpath(__file__))
-FONT = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf"
+def _font():
+    for pat in ("JetBrainsMono Nerd Font:bold", "Symbols Nerd Font", "monospace:bold"):
+        try:
+            f = subprocess.run(["fc-match", "-f", "%{file}", pat], capture_output=True,
+                               text=True).stdout.strip()
+        except OSError:
+            break
+        if f and ("Nerd" in f or pat.startswith("monospace")):
+            return f
+    return "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf"
+
+
+FONT = _font()   # icons need a Nerd Font (ttf-jetbrains-mono-nerd on Arch)
 # The device reports 2170x60 but, like the T2, takes the buffer in portrait
 # (one 60-pixel row per position along the bar). LAYOUT = ffmpeg transpose mode,
 # or "landscape" to send it as-is.

@@ -191,7 +191,7 @@ def drain(d, label, timeout=400):
 
 def dump_hid():
     import glob, os, pwd
-    outdir = os.path.expanduser("~%s/t1-linux-work/ext/hid-desc" % os.environ.get("SUDO_USER", ""))
+    outdir = os.path.abspath("hid-desc")      # in the current directory
     os.makedirs(outdir, exist_ok=True)
     for h in glob.glob("/sys/bus/hid/devices/0003:05AC:8600.*"):
         data = open(h + "/report_descriptor", "rb").read()

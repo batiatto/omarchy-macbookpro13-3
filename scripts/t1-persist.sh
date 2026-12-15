@@ -74,6 +74,10 @@ ExecStart=/usr/local/sbin/t1-touchbar-enable
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable t1-touchbar.service 2>&1 | tail -1
+if systemctl is-enabled --quiet tb.service 2>/dev/null; then
+  echo "   tb.service is enabled: leaving Apple's strip service disabled"
+else
+  systemctl enable t1-touchbar.service 2>&1 | tail -1
+fi
 echo "==> done. Driver rebuilds automatically on kernel updates (DKMS):"
 dkms status apple-ib-drv
