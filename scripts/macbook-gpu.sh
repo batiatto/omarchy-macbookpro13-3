@@ -62,15 +62,14 @@ amd_pci() {
 }
 
 amd_users() { # processes holding the AMD's card/render nodes
-  local dev nodes p f
+  local dev n args=()
   dev=$(amd_pci); [ -n "$dev" ] || return 0
-  nodes=" $(for n in "$dev"/drm/*; do printf '/dev/dri/%s ' "$(basename "$n")"; done)"
-  for p in /proc/[0-9]*; do
-    for f in "$p"/fd/*; do
-      case "$nodes" in *" $(readlink "$f" 2>/dev/null) "*)
-        echo "$(basename "$p") $(cat "$p/comm" 2>/dev/null)"; break;; esac
-    done
-  done | sort -u
+  for n in "$dev"/drm/*; do
+    [ ${#args[@]} -gt 0 ] && args+=(-o)
+    args+=(-lname "/dev/dri/$(basename "$n")")
+  done
+  find /proc/[0-9]*/fd -maxdepth 1 \( "${args[@]}" \) 2>/dev/null \
+    | cut -d/ -f3 | sort -un | while read -r pid; do echo "$pid $(cat "/proc/$pid/comm" 2>/dev/null)"; done
 }
 
 switcheroo() {

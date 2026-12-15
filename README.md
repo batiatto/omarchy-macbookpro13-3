@@ -11,7 +11,7 @@ Linux alone, even after macOS was wiped and the T1 is stuck in recovery (`05ac:1
 | FaceTime HD camera | ✅ (it is behind the T1) | comes back with the T1 restore |
 | Custom Touch Bar | ✅ media keys, Fn → F1–F12, carousel, video | [`tb`](#your-own-touch-bar-tb-images-video-custom-keys) |
 | Speakers and microphone | ✅ | [`audio/`](#bonus-speakers-and-microphone-cirrus-cs8409) |
-| Intel GPU for the internal display | 🧪 being tested (less heat, more battery) | [`scripts/macbook-gpu.sh`](#intel-gpu-instead-of-the-amd-radeon) |
+| Intel GPU for the internal display, AMD powered off | ✅ less heat, more battery | [`scripts/macbook-gpu.sh`](#intel-gpu-instead-of-the-amd-radeon) |
 | Keyboard, trackpad, keyboard backlight, Wi-Fi, Bluetooth, Thunderbolt 3, NVMe | ✅ work out of the box | — |
 | Touch ID | ❌ not possible on Linux (lives inside the T1's secure enclave) | — |
 
@@ -250,8 +250,6 @@ your clone. A symlink into `/tmp` is a common way for this driver to break after
 
 ## Intel GPU instead of the AMD Radeon
 
-> 🧪 **Being tested.** Do not use it yet unless you are fine with power-cycling once.
-
 Out of the box, the Mac firmware hands the internal panel to the **AMD Radeon Pro**, which then
 never powers down: more heat, louder fans, less battery. The **Intel HD 530** can drive the panel
 instead. On current kernels Linux already sees the Intel GPU (`apple_gmux` + `vga_switcheroo`
@@ -268,6 +266,24 @@ sudo scripts/macbook-gpu.sh amd         # back to the AMD (default)
 `try-intel` is a **trial**: early in the Intel boot, a service already sets the firmware back to
 AMD. If the screen stays black, hold the power button and boot again, and you are back on AMD.
 Last resort: an NVRAM reset at power-on (⌥⌘P R) also clears the variable.
+
+`confirm` then:
+
+- makes Hyprland draw only on the Intel GPU (`AQ_DRM_DEVICES=/dev/dri/igpu`, from
+  `~/.config/uwsm/env.d/30-macbook-igpu`, which applies only while the panel is on Intel);
+- powers the AMD **off** at every boot (`macbook-dgpu-off.service`, through `vga_switcheroo` and the
+  gmux), before greetd starts and while nothing has it open. Once it is off, the kernel refuses
+  to let apps open it.
+
+Verified on the MacBookPro13,3: `status` shows the panel on `i915`, `vga_switcheroo` reports
+`DIS: Off`, and the AMD's PCI config space reads `ff ff ff ff` (no power).
+
+Safety nets: the service never powers off an AMD that is in use. `macbook.dgpu=on` on the kernel
+command line (Limine: press `e`) skips it for one boot. If an attempt ever hangs the machine, the
+next boot disables the service.
+
+**Trade-off:** on this model the USB-C/Thunderbolt display outputs are most likely wired to the
+AMD, so external monitors need `sudo scripts/macbook-gpu.sh amd` and a reboot.
 
 ## Undo
 
