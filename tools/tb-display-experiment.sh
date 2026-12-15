@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
 # EXPERIMENT: switch the T1 to USB configuration 2 (display mode) and let the
 # kernel's appletbdrm (T2 Touch Bar display driver) try to drive it.
 #   sudo tb-display-experiment.sh try      do the experiment, report

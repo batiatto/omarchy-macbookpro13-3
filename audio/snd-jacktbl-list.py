@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Port davidjo/snd_hda_macbookpro cirrus_apple.h to kernels where
 codec->jacktbl is a linked list (struct hda_jack_tbl *jacktbl, *jacktbl_last;
 int jacktbl_used) instead of a struct snd_array (seen in 7.3).

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Install tb as the always-on Touch Bar (replaces Apple's strip, also after reboot).
 #  - copies tb + assets to /usr/local/lib/tb, /usr/local/bin/tb -> there
 #  - HID rebind udev rule only acts on the T1 in USB config 1 (Apple strip mode);

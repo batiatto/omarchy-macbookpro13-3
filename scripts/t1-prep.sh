@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Prep: install acpi_call, look (read-only) for the T1 reset method in the
 # ACPI tables, and check the EFI partition. Executes no ACPI method.
 set -uo pipefail

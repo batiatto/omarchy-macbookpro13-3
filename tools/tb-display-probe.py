@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Probe the T1 Touch Bar display interface (USB config 2, interface 3,
 class 0x10) with the appletbdrm protocol, from userspace via libusb.
   sudo tb-display-probe.py            GINF: dump raw reply, guess geometry

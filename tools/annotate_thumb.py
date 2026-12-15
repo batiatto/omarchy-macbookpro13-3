@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Annotate llvm-objdump thumbv7 Mach-O disassembly with string references.
 
 Resolves movw/movt + `add rX, pc` sequences to addresses and prints the

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Prepare everything needed, as a normal user (no root): clone the
 # libimobiledevice stack at the tested commits, apply the T1 patches, build into
 # a private prefix (work/prefix), download + verify + unpack Apple's T1 firmware,

@@ -1,9 +1,19 @@
-# T1 Touch Bar on Linux (Omarchy) — no macOS needed
+# MacBook Pro 13,3 (15-inch, 2016) on Omarchy
 
-Bring a **2016–2017 MacBook Pro Touch Bar (Apple T1)** back to life from Linux alone,
-even after macOS was wiped and the T1 is stuck in recovery (`05ac:1281`).
+Everything needed to make a **MacBookPro13,3** (15-inch, Late 2016, **A1707**) a fully working
+[Omarchy](https://omarchy.org/) machine, using only open-source code, plus Apple's own T1 firmware
+downloaded from Apple. The centrepiece brings the **Touch Bar (Apple T1)** back to life from
+Linux alone, even after macOS was wiped and the T1 is stuck in recovery (`05ac:1281`).
 
-Restoring the T1 firmware also brings back the **FaceTime HD camera**, which hangs off the T1.
+| Hardware | Status on Omarchy | How |
+|---|---|---|
+| Touch Bar (T1) | ✅ works, even after macOS was wiped | [T1 restore](#procedure), then Apple's strip or `tb` |
+| FaceTime HD camera | ✅ (it is behind the T1) | comes back with the T1 restore |
+| Custom Touch Bar | ✅ media keys, Fn → F1–F12, carousel, video | [`tb`](#your-own-touch-bar-tb-images-video-custom-keys) |
+| Speakers and microphone | ✅ | [`audio/`](#bonus-speakers-and-microphone-cirrus-cs8409) |
+| Intel GPU for the internal display | 🧪 being tested (less heat, more battery) | [`scripts/macbook-gpu.sh`](#intel-gpu-instead-of-the-amd-radeon) |
+| Keyboard, trackpad, keyboard backlight, Wi-Fi, Bluetooth, Thunderbolt 3, NVMe | ✅ work out of the box | — |
+| Touch ID | ❌ not possible on Linux (lives inside the T1's secure enclave) | — |
 
 > **Built and tested on [Omarchy](https://omarchy.org/)** (Arch Linux + Hyprland):
 > Omarchy `4.6.1`, kernel `7.3.6-17-omarchy`, on a **MacBookPro13,3** (15-inch, Late 2016, A1707),
@@ -70,8 +80,8 @@ Every stage prints only whitelisted, non-identifying lines. Private files and fu
 `/var/lib/t1-touchbar/private` (root only).
 
 ```bash
-git clone https://github.com/batiatto/t1-touchbar-linux.git
-cd t1-touchbar-linux
+git clone https://github.com/batiatto/omarchy-macbookpro13-3.git
+cd omarchy-macbookpro13-3
 
 scripts/setup.sh                      # as your user: build tools, fetch + verify firmware, fetch driver
 
@@ -218,7 +228,7 @@ one 60-pixel BGR column per position along the bar (`transpose=clock`). Touch in
 "Apple Inc. iBridge Touchpad" (hid-generic, `ABS_X` + `BTN_TOUCH`). Fn comes from the SPI keyboard
 (`KEY_FN`). Keys are sent through a uinput virtual keyboard.
 
-The logos in `tb/assets*` are © their owners (Omarchy, FPA-Labs), used here as an example.
+The Omarchy logo/icon in `tb/assets*` come from Omarchy (MIT). Put your own logos in `tb/assets-src/`.
 
 ## Bonus: speakers and microphone (Cirrus CS8409)
 
@@ -238,6 +248,27 @@ Verified on the same MacBookPro13,3 with kernel `7.3.6-17-omarchy`: speakers and
 Unlike upstream's `dkms.sh`, the DKMS source is a **real copy** in `/usr/src`, not a symlink to
 your clone. A symlink into `/tmp` is a common way for this driver to break after a reboot.
 
+## Intel GPU instead of the AMD Radeon
+
+> 🧪 **Being tested.** Do not use it yet unless you are fine with power-cycling once.
+
+Out of the box, the Mac firmware hands the internal panel to the **AMD Radeon Pro**, which then
+never powers down: more heat, louder fans, less battery. The **Intel HD 530** can drive the panel
+instead. On current kernels Linux already sees the Intel GPU (`apple_gmux` + `vga_switcheroo`
+work on this model). Only the firmware's boot choice, the `gpu-power-prefs` NVRAM variable, has
+to change.
+
+```bash
+sudo scripts/macbook-gpu.sh status      # firmware preference, which GPU owns the panel
+sudo scripts/macbook-gpu.sh try-intel   # Intel for the NEXT boot only, then reboot
+sudo scripts/macbook-gpu.sh confirm     # it worked: keep Intel
+sudo scripts/macbook-gpu.sh amd         # back to the AMD (default)
+```
+
+`try-intel` is a **trial**: early in the Intel boot, a service already sets the firmware back to
+AMD. If the screen stays black, hold the power button and boot again, and you are back on AMD.
+Last resort: an NVRAM reset at power-on (⌥⌘P R) also clears the variable.
+
 ## Undo
 
 - Driver: `sudo systemctl disable t1-touchbar.service`, `sudo dkms remove apple-ib-drv/0.1 --all`,
@@ -245,28 +276,62 @@ your clone. A symlink into `/tmp` is a common way for this driver to break after
 - If the driver ever causes trouble at boot, add `modprobe.blacklist=apple_ibridge,apple_touchbar`
   to the kernel command line.
 - T1 files on EFI: delete `EFI/APPLE/EMBEDDEDOS` (the T1 goes back to recovery; Linux is unaffected).
+- GPU: `sudo scripts/macbook-gpu.sh amd`, then reboot.
 - tb: `sudo systemctl disable --now tb && sudo systemctl enable t1-touchbar && sudo tb restore`,
   then remove `/etc/systemd/system/tb.service`, `/usr/local/lib/tb`, `/usr/local/bin/tb`.
 - Audio: `sudo dkms remove snd_hda_macbookpro/0.1 --all && sudo rm -rf /usr/src/snd_hda_macbookpro-0.1`, then reboot.
 
 ## Credits
 
+This project stands on the work of many people. Thank you:
+
 - **tigercosmos** — [T1 Touch Bar on Linux without reinstalling macOS](https://gist.github.com/tigercosmos/ecbfe1fc20b7303c1808d3ab74af1f5b):
-  the protocol description (restore options, FDR, preflight pair, phase 14, FRST) this
-  implementation follows. Its patches were not published; these are an independent implementation.
-- **AJ-dev-i60** — [t1-touchbar](https://github.com/AJ-dev-i60/t1-touchbar), the kernel-7 Touch Bar
-  driver, built on the `apple-ib-drv` / roadrunner2 / Ronald Tschalär work.
+  the protocol description (restore options, FDR, preflight pair, phase 14, FRST) the T1 restore
+  follows. Its patches were not published; these are an independent implementation.
+- **Armandt (AJ-dev-i60)** — [t1-touchbar](https://github.com/AJ-dev-i60/t1-touchbar) (MIT), the
+  kernel-7 Touch Bar driver. It builds on `apple-ib-drv` by **Ronald Tschalär** and
+  **roadrunner2**.
+- **Kerem Karabay** — the kernel's `appletbdrm` (T2 Touch Bar display, GPL-2.0), whose protocol
+  `tb` speaks.
+- **Phennova** — [apple-touchbar-driver](https://github.com/Phennova/apple-touchbar-driver) (GPL-2.0),
+  for the idea of using the T1's USB configuration 2 as a raw display.
+- **davidjo** — [snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbookpro) (GPL-2.0), the
+  Apple CS8409 audio driver.
+- **Bruno Bierbaumer, Andreas Heider, Malte Bargholz** — [gpu-switch](https://github.com/0xbb/gpu-switch)
+  (MIT), for the `gpu-power-prefs` variable format.
+- **Dunedan and contributors** — [mbp-2016-linux](https://github.com/Dunedan/mbp-2016-linux), years of
+  hardware notes on these machines.
 - [nohzafk/omarchy-macbookpro-t1](https://github.com/nohzafk/omarchy-macbookpro-t1) and
-  [mythopoeic/macbookpro14-3-linux](https://github.com/mythopoeic/macbookpro14-3-linux) for the
+  [mythopoeic/macbookpro14-3-linux](https://github.com/mythopoeic/macbookpro14-3-linux), for the
   T1 diagnosis and the external-macOS route.
-- **Kerem Karabay** — the kernel's `appletbdrm` (T2 Touch Bar display), whose protocol `tb` speaks.
-- [libimobiledevice](https://github.com/libimobiledevice) and
-  [hfsfuse](https://github.com/0x09/hfsfuse) (used to read the restore ramdisk).
+- **The libimobiledevice team** (Nikias Bassen, Martin Szulecki and contributors) —
+  [libimobiledevice](https://github.com/libimobiledevice), the base of the T1 restore.
+- [hfsfuse](https://github.com/0x09/hfsfuse) (used to read the restore ramdisk), [libusb](https://libusb.info),
+  [FFmpeg](https://ffmpeg.org), [ImageMagick](https://imagemagick.org), [librsvg](https://gitlab.gnome.org/GNOME/librsvg),
+  [DKMS](https://github.com/dell/dkms), and [JetBrains Mono](https://www.jetbrains.com/lp/mono/) /
+  [Nerd Fonts](https://www.nerdfonts.com) (OFL-1.1).
+- **[Omarchy](https://github.com/omacom/omarchy)** (MIT) — DHH, the Omacom Foundation and
+  contributors. The Omarchy logo and icon in `tb/assets*` come from it.
 
 ## License
 
-The patches are derivative works of their upstream projects and carry their licenses
-(`libirecovery`: LGPL-2.1+, `usbmuxd`: GPL-2.0/3.0, `idevicerestore`: LGPL-3.0). Scripts and tools
-in this repository are GPL-3.0-or-later. No warranty: this flashes firmware on a coprocessor.
-Apple, MacBook Pro and Touch Bar are trademarks of Apple Inc.; this project is not affiliated with
-Apple.
+Each part keeps the license of the code it derives from:
+
+| Path | License | Why |
+|---|---|---|
+| `patches/*` | license of the patched project: `libirecovery` LGPL-2.1+, `usbmuxd` GPL-2.0/3.0, `idevicerestore` LGPL-3.0 | derivative works |
+| `tb/`, `tools/tb-display-*`, `tools/usbdesc.py` | GPL-2.0-only ([text](LICENSES/GPL-2.0-only.txt)) | `tb` implements the protocol of the kernel's GPL-2.0 `appletbdrm` |
+| `audio/` | GPL-2.0-only ([text](LICENSES/GPL-2.0-only.txt)) | ports code from davidjo's driver and the kernel (GPL-2.0) |
+| everything else (scripts, other tools) | GPL-3.0-or-later ([text](LICENSE)) | original work |
+| `tb/assets*` Omarchy logo/icon | MIT (Omarchy) | used with attribution |
+
+Files carry `SPDX-License-Identifier` headers.
+
+**Not open source, and not in this repository:** Apple's T1 firmware (`EmbeddedOSFirmware.pkg`).
+The T1 only runs Apple-signed firmware, so it cannot be replaced. Each user downloads it directly
+from Apple's servers, for their own Mac, and the setup checks its SHA-256. Nothing from Apple is
+redistributed here. The Wi-Fi/Bluetooth firmware comes from your distribution (`linux-firmware`).
+
+No warranty: this flashes firmware on a coprocessor. Apple, MacBook Pro and Touch Bar are
+trademarks of Apple Inc.; Omarchy is a project of the Omacom Foundation. This project is not
+affiliated with either.

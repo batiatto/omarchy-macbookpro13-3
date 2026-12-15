@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Install the kernel-7 T1 Touch Bar driver (AJ-dev-i60/t1-touchbar, apple-ib-drv)
 # on Arch via DKMS, then load it live and hand both iBridge HID interfaces to it.
 # Does NOT enable loading at boot yet (that comes after the live test works).

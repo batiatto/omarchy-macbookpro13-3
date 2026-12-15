@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Decode an Apple PBZX stream (pkg Payload) to stdout (a cpio archive).
 
 Format: b'pbzx' + u64be flags, then repeated chunks of

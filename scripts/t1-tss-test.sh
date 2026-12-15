@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Read-only toward the T1: asks Apple's signing server (TSS) whether it will
 # still sign EmbeddedOS 3.0 (14Y901) for this T1. Sends nothing to the chip.
 # The signed ticket is kept in a root-only folder; identifiers are hidden.

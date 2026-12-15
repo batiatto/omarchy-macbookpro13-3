@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Touch Bar Fn mode, live and persistent.
 #   0 = only F1-F12   1 = media by default (Fn -> F-keys)
 #   2 = F1-F12 by default (Fn -> media)   3 = only media

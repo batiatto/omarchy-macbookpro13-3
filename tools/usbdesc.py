@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Pretty-print raw USB descriptors (sysfs 'descriptors' file): all configs,
 interfaces (class/subclass/protocol), endpoints and HID/class-specific sizes."""
 import sys

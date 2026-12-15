@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Speakers + mic for Cirrus Logic CS8409 MacBook Pros (MacBookPro13,x / 14,x).
 # Installs davidjo/snd_hda_macbookpro through DKMS with a port to kernels whose
 # codec->jacktbl is a linked list (7.3+). The DKMS source is a real copy in

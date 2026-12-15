@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Make the T1 Touch Bar persistent:
 #  1. install the live-proven T1 files on the EFI partition (EFI/APPLE/EMBEDDEDOS),
 #     where the Mac firmware loads them at power-on

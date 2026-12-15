@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """tb - draw on the T1 Touch Bar (MacBookPro13,2/13,3) from Linux.
 
 The T1 is switched to USB configuration 2, where it exposes the Touch Bar as a

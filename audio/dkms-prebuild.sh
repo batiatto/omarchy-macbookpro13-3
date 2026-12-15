@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
 # DKMS PRE_BUILD for snd_hda_macbookpro on Arch/Omarchy.
 # 1. run upstream's installer in --dkms mode: fetch the matching kernel source,
 #    extract sound/hda, apply the Apple CS8409 patches (no make, no install)

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Test: boot the T1 into Apple's restore ramdisk (RAM only) and stop.
 # Flashes nothing. Writes only T1 RAM plus the auto-boot=false NVRAM variable
 # (which the real procedure sets anyway). To get the T1 back to plain recovery

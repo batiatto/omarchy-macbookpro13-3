@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # T1 (MacBookPro13,3 / x619ap) EmbeddedOS activation, one stage at a time.
 #   sudo t1-activate.sh frst      reset only the T1 back to recovery (05ac:1281)
 #   sudo t1-activate.sh pass-a    restore T1 firmware and create its FDRData

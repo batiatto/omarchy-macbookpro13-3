@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Write the raw payload (OCTET STRING) of an IM4P file to stdout."""
 import sys
 

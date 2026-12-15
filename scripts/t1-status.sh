@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Read-only: ask the T1 (in recovery) for its status. Writes nothing.
 # Hides unique identifiers (ECID, serial, nonces).
 W="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)/work"
