@@ -1,0 +1,152 @@
+# T1 Touch Bar on Linux (Omarchy) — no macOS needed
+
+Bring a **2016–2017 MacBook Pro Touch Bar (Apple T1)** back to life from Linux alone,
+even after macOS was wiped and the T1 is stuck in recovery (`05ac:1281`).
+
+Restoring the T1 firmware also brings back the **FaceTime HD camera**, which hangs off the T1.
+
+> **Built and tested on [Omarchy](https://omarchy.org/)** (Arch Linux + Hyprland):
+> Omarchy `4.6.1`, kernel `7.3.6-17-omarchy`, on a **MacBookPro13,3** (15-inch, Late 2016, A1707),
+> with Apple EmbeddedOS 3.0 (`14Y901`), December 2026.
+> The scripts use Arch package names and Omarchy's layout (EFI partition on `/boot`, Limine).
+> Other distros should work with the equivalent packages, but have not been tested.
+Other T1 models whose T1 reports **CPID `0x8002` / BDID `0x12` (`x619ap`)** should behave the
+same; check yours with `scripts/t1-status.sh` before doing anything.
+
+## Why the Touch Bar is dead
+
+The T1 has no firmware in ROM. macOS keeps it on the EFI partition, in
+`EFI/APPLE/EMBEDDEDOS/` (`combined.memboot`, `FDRData`, `version.plist`), and the Mac's firmware
+loads it at every power-on. Installing Linux over the whole disk deletes that folder, so the T1
+sits in recovery mode and no driver can help:
+
+```
+05ac:1281  Apple Mobile Device (Recovery Mode)   <- dead Touch Bar, no webcam
+05ac:8600  iBridge                               <- what you want
+```
+
+The usual fix is to install macOS on an external drive and let it re-provision the T1. This
+repository does it **from Linux**: it restores the T1 firmware with patched
+[libimobiledevice](https://libimobiledevice.org/) tools, has Apple's servers personalize it for
+your chip, boots it, and installs it on the EFI partition so it survives reboots.
+
+## What is (and is not) in this repo
+
+- `patches/` — patches for `libirecovery`, `usbmuxd` and `idevicerestore` (T1 device entry,
+  T1-only restore, in-memory FDR, saving the personalized boot image, the final memboot step).
+- `scripts/` — setup, every stage of the procedure, Touch Bar driver install, persistence.
+- `tools/` — small helpers (PBZX decoder, IM4P payload extractor, a Thumb disassembly annotator
+  used to find out how the T1 restore daemon picks its FDR client).
+
+**Not included, on purpose:** Apple's firmware (the setup downloads it from Apple and checks its
+SHA-256) and anything device-specific. `FDRData`, `combined.memboot` and AP tickets are bound to
+**one** physical T1 and contain its identity. **Never share yours or use someone else's.**
+
+## Requirements
+
+- A T1 MacBook Pro running Omarchy (tested) or another Linux, with kernel headers for the
+  running kernel (`linux-omarchy-headers` on Omarchy), `base-devel`, `git`,
+  `autoconf`, `automake`, `libtool`, `pkgconf`, `libusb`, `openssl`, `curl`, `libzip`,
+  `readline`, `cpio`, `bsdtar`, `python3`, `dkms`, and `acpi_call-dkms` (Arch names).
+- Internet access (Apple's signing server and FDR servers are contacted).
+- AC power, and no suspend while a stage is running.
+- **No system `usbmuxd` running** (stop it first if you have one).
+
+## Procedure
+
+Every stage prints only whitelisted, non-identifying lines. Private files and full logs go to
+`/var/lib/t1-touchbar/private` (root only).
+
+```bash
+git clone https://github.com/batiatto/t1-touchbar-linux.git
+cd t1-touchbar-linux
+
+scripts/setup.sh                      # as your user: build tools, fetch + verify firmware, fetch driver
+
+sudo scripts/t1-status.sh             # read-only: CPID 0x8002, BDID 0x12, MODE: Recovery
+sudo scripts/t1-tss-test.sh           # read-only: does Apple still sign 14Y901 for your T1?
+sudo scripts/t1-prep.sh               # installs acpi_call, checks the T1 reset method (FRST)
+
+sudo scripts/t1-activate.sh pass-a    # restore T1 firmware, create FDRData (identity)
+sudo scripts/t1-activate.sh pass-b    # restore again replaying FDRData, save image + ticket
+sudo scripts/t1-activate.sh phase14   # boot the saved image -> 05ac:8600, webcam is back
+
+sudo scripts/t1-touchbar-install.sh   # Touch Bar driver (DKMS), loaded live -> the bar lights up
+sudo scripts/t1-persist.sh            # copy the proven files to EFI + load the driver at boot
+```
+
+Then reboot. The Mac firmware loads the T1 from the EFI partition and the driver starts late in
+boot.
+
+Stop at any stage that does not report success. Nothing is written to the EFI partition until
+`t1-persist.sh`, and that only runs after the image has booted live.
+
+## What each stage does
+
+| Stage | Talks to the T1 | Persistent change |
+|---|---|---|
+| `t1-status.sh`, `t1-tss-test.sh` | reads only | none |
+| `t1-prep.sh` | no | installs `acpi_call` |
+| `t1-activate.sh frst` | resets the T1 only (`\_SB.PCI0.XHC1.RHUB.ASOC.FRST`) | none |
+| `pass-a` / `pass-b` | restores T1 firmware (its own NOR) | T1 NOR; private files |
+| `phase14` | boots the saved image from RAM | `auto-boot=false` in T1 NVRAM |
+| `t1-touchbar-install.sh` | driver | DKMS module, modprobe + udev config |
+| `t1-persist.sh` | no | `EFI/APPLE/EMBEDDEDOS/*`, systemd service |
+
+The T1 has an unerasable boot ROM, so a failed stage leaves it in recovery, where you can simply
+try again. The ACPI method `SOCW(1)` **hard-freezes these machines**: nothing here calls it, and the
+driver is configured with `skip_acpi_power=1`.
+
+## How it works (the interesting parts)
+
+1. **Device and manifest.** `libirecovery` gets an `iBridge1,1` / `x619ap` entry. The T1
+   `BuildManifest.plist` lists `SupportedProductTypeIDs` (`BDID<<24 | CPID` = `0x12008002`) instead
+   of product names, and its identity has no `OS` filesystem; `idevicerestore` is taught both.
+2. **Restore ramdisk.** Boot-args come from `IDEVICERESTORE_RESTORE_BOOT_ARGS`
+   (`rd=md0 -restore IOUSBDeviceController-configuration=standardMuxOnly`). `usbmuxd`'s libusb
+   hotplug filter is opened to any device class so it sees the restore-mode T1.
+3. **T1-only restore options.** `ApBootstrapOnly=false`, `PersonalizedDuringPreflight=true`,
+   `FlashNOR=true`, no system image, no partitions, no baseband.
+4. **In-memory FDR.** `restored_external` on the T1 ramdisk uses a `Memory` FDR client (instead
+   of `Local`, which needs a writable filesystem and fails with `AMSupportMakeDirectory failed`)
+   **only if the restore options contain the key `FDRMemoryStorePath`**. That was found by
+   disassembling `restored_external`. The T1 then hands its identity to the host in
+   `FDRMemoryCommit` (`Arguments.FDRMemoryStoreData`), which is saved as `FDRData`; pass B sends it
+   back as `FDRMemoryStoreData` in the `RootTicket` reply.
+5. **Preflight pair.** From the same TSS response used by the restore, the personalized
+   `OSRamdisk`, `KernelCache`, `DeviceTree` and `SEP` are concatenated (no `2GMI` wrapper) into
+   `combined.memboot`, and the matching `ApImg4Ticket` is saved.
+6. **Phase 14.** `auto-boot=false` + `saveenv`, send the ticket (`ticket`), upload the image,
+   `setenv boot-args rd=md0`, then a blind `memboot` with USB `bRequest=1`.
+
+All of it is opt-in via environment variables; see `patches/idevicerestore/` and `src/t1.h` in
+the patched tree.
+
+## Undo
+
+- Driver: `sudo systemctl disable t1-touchbar.service`, `sudo dkms remove apple-ib-drv/0.1 --all`,
+  remove `/etc/modprobe.d/apple-touchbar.conf` and `/etc/udev/rules.d/99-ibridge*.rules`.
+- If the driver ever causes trouble at boot, add `modprobe.blacklist=apple_ibridge,apple_touchbar`
+  to the kernel command line.
+- T1 files on EFI: delete `EFI/APPLE/EMBEDDEDOS` (the T1 goes back to recovery; Linux is unaffected).
+
+## Credits
+
+- **tigercosmos** — [T1 Touch Bar on Linux without reinstalling macOS](https://gist.github.com/tigercosmos/ecbfe1fc20b7303c1808d3ab74af1f5b):
+  the protocol description (restore options, FDR, preflight pair, phase 14, FRST) this
+  implementation follows. Its patches were not published; these are an independent implementation.
+- **AJ-dev-i60** — [t1-touchbar](https://github.com/AJ-dev-i60/t1-touchbar), the kernel-7 Touch Bar
+  driver, built on the `apple-ib-drv` / roadrunner2 / Ronald Tschalär work.
+- [nohzafk/omarchy-macbookpro-t1](https://github.com/nohzafk/omarchy-macbookpro-t1) and
+  [mythopoeic/macbookpro14-3-linux](https://github.com/mythopoeic/macbookpro14-3-linux) for the
+  T1 diagnosis and the external-macOS route.
+- [libimobiledevice](https://github.com/libimobiledevice) and
+  [hfsfuse](https://github.com/0x09/hfsfuse) (used to read the restore ramdisk).
+
+## License
+
+The patches are derivative works of their upstream projects and carry their licenses
+(`libirecovery`: LGPL-2.1+, `usbmuxd`: GPL-2.0/3.0, `idevicerestore`: LGPL-3.0). Scripts and tools
+in this repository are GPL-3.0-or-later. No warranty: this flashes firmware on a coprocessor.
+Apple, MacBook Pro and Touch Bar are trademarks of Apple Inc.; this project is not affiliated with
+Apple.

@@ -1,0 +1,28 @@
+From 47c98817a25ac565a3ae38411af80cdac74eeaed Mon Sep 17 00:00:00 2001
+From: t1 <t1@localhost>
+Date: Tue, 15 Dec 2026 15:31:44 +0100
+Subject: [PATCH 2/5] Allow IDEVICERESTORE_RESTORE_BOOT_ARGS override
+
+---
+ src/recovery.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/recovery.c b/src/recovery.c
+index b843f1e..7d2eba8 100644
+--- a/src/recovery.c
++++ b/src/recovery.c
+@@ -124,7 +124,13 @@ int recovery_set_autoboot(struct idevicerestore_client_t* client, int enable)
+ 
+ int recovery_enter_restore(struct idevicerestore_client_t* client, plist_t build_identity)
+ {
+-    if (client->macos_variant) {
++    const char* env_boot_args = getenv("IDEVICERESTORE_RESTORE_BOOT_ARGS");
++    free(client->restore_boot_args);
++    client->restore_boot_args = NULL;
++    if (env_boot_args && *env_boot_args) {
++        client->restore_boot_args = strdup(env_boot_args);
++        logger(LL_INFO, "Using restore boot-args from IDEVICERESTORE_RESTORE_BOOT_ARGS: %s\n", client->restore_boot_args);
++    } else if (client->macos_variant) {
+         client->restore_boot_args = strdup("rd=md0 nand-enable-reformat=1 -progress -restore");
+     } else if (client->build_major >= 8) {
+         client->restore_boot_args = strdup("rd=md0 nand-enable-reformat=1 -progress");

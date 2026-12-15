@@ -1,0 +1,22 @@
+From be4e0ca2d214a530d5fced52b42ebdb3161d502b Mon Sep 17 00:00:00 2001
+From: t1 <t1@localhost>
+Date: Tue, 15 Dec 2026 15:31:32 +0100
+Subject: [PATCH] T1: hotplug match any device class
+
+---
+ src/usb.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/usb.c b/src/usb.c
+index d0e9afc..523bfb0 100644
+--- a/src/usb.c
++++ b/src/usb.c
+@@ -1060,7 +1060,7 @@ int usb_init(void)
+ #ifdef HAVE_LIBUSB_HOTPLUG_API
+ 	if (libusb_has_capability(LIBUSB_CAP_HAS_HOTPLUG)) {
+ 		usbmuxd_log(LL_INFO, "Registering for libusb hotplug events");
+-		res = libusb_hotplug_register_callback(NULL, LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED | LIBUSB_HOTPLUG_EVENT_DEVICE_LEFT, LIBUSB_HOTPLUG_ENUMERATE, VID_APPLE, LIBUSB_HOTPLUG_MATCH_ANY, 0, usb_hotplug_cb, NULL, &usb_hotplug_cb_handle);
++		res = libusb_hotplug_register_callback(NULL, LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED | LIBUSB_HOTPLUG_EVENT_DEVICE_LEFT, LIBUSB_HOTPLUG_ENUMERATE, VID_APPLE, LIBUSB_HOTPLUG_MATCH_ANY, LIBUSB_HOTPLUG_MATCH_ANY, usb_hotplug_cb, NULL, &usb_hotplug_cb_handle);
+ 		if (res == LIBUSB_SUCCESS) {
+ 			device_polling = 0;
+ 		} else {

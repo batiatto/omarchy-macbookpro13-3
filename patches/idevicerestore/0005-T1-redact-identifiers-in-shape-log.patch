@@ -1,0 +1,25 @@
+From 32597d943f505db7d577b3872de57fe4334c1b23 Mon Sep 17 00:00:00 2001
+From: t1 <t1@localhost>
+Date: Tue, 15 Dec 2026 15:49:37 +0100
+Subject: [PATCH 5/5] T1: redact identifiers in shape log
+
+---
+ src/t1.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/t1.c b/src/t1.c
+index b4bee5d..45d4fff 100644
+--- a/src/t1.c
++++ b/src/t1.c
+@@ -152,6 +152,11 @@ void t1_log_plist_shape(const char* label, plist_t node, int depth)
+ 			plist_dict_next_item(node, it, &key, &val);
+ 			if (key) {
+ 				char sub[512];
++				/* FDR keys look like "hop0-<identifier>": hide the identifier */
++				char* dash = strchr(key, '-');
++				if (dash && strlen(dash + 1) >= 8 && strcmp(dash + 1, "current") != 0) {
++					strcpy(dash + 1, "<id>");
++				}
+ 				snprintf(sub, sizeof(sub), "%s.%s", label, key);
+ 				t1_log_plist_shape(sub, val, depth - 1);
+ 				free(key);

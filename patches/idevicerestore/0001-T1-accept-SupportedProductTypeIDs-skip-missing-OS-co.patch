@@ -1,0 +1,86 @@
+From 17021bf63cc0654526a71b7174814e6311dce22a Mon Sep 17 00:00:00 2001
+From: t1 <t1@localhost>
+Date: Tue, 15 Dec 2026 15:30:15 +0100
+Subject: [PATCH 1/5] T1: accept SupportedProductTypeIDs, skip missing OS
+ component
+
+---
+ src/idevicerestore.c | 32 +++++++++++++++++++++++++++++---
+ src/idevicerestore.h |  1 +
+ 2 files changed, 30 insertions(+), 3 deletions(-)
+
+diff --git a/src/idevicerestore.c b/src/idevicerestore.c
+index 04070a1..f98b720 100644
+--- a/src/idevicerestore.c
++++ b/src/idevicerestore.c
+@@ -857,7 +857,8 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
+ 	idevicerestore_progress(client, RESTORE_STEP_DETECT, 0.8);
+ 
+ 	/* check if device type is supported by the given build manifest */
+-	if (build_manifest_check_compatibility(client->build_manifest, client->device->product_type) < 0) {
++	if (build_manifest_check_compatibility(client->build_manifest, client->device->product_type) < 0
++	    && build_manifest_check_compatibility_ids(client->build_manifest, client->device) < 0) {
+ 		logger(LL_ERROR, "Could not make sure this firmware is suitable for the current device. Refusing to continue.\n");
+ 		return -1;
+ 	}
+@@ -1119,14 +1120,18 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
+ 
+ 	/* Get OS (filesystem) name from build identity */
+ 	char* os_path = NULL;
+-	if (build_identity_get_component_path(build_identity, "OS", &os_path) < 0) {
++	int is_t1 = (client->device && client->device->chip_id == 0x8002 && !strcmp(client->device->product_type, "iBridge1,1"));
++	if (is_t1 && !build_identity_has_component(build_identity, "OS")) {
++		/* T1 EmbeddedOS has no filesystem image: only NOR/boot components are restored. */
++		logger(LL_INFO, "T1 EmbeddedOS: build identity has no OS filesystem component, skipping filesystem\n");
++	} else if (build_identity_get_component_path(build_identity, "OS", &os_path) < 0) {
+ 		logger(LL_ERROR, "Unable to get path for filesystem component\n");
+ 		return -1;
+ 	}
+ 
+ 	/* check if IPSW has OS component 'stored' in ZIP archive, otherwise we need to extract it */
+ 	int needs_os_extraction = 0;
+-	if (client->ipsw->zip) {
++	if (os_path && client->ipsw->zip) {
+ 		ipsw_file_handle_t zfile = ipsw_file_open(client->ipsw, os_path);
+ 		if (zfile) {
+ 			if (!zfile->seekable) {
+@@ -2897,6 +2902,27 @@ int build_manifest_check_compatibility(plist_t build_manifest, const char* produ
+ 	return res;
+ }
+ 
++/* T1 (iBridge1,1) manifests list SupportedProductTypeIDs (BDID<<24 | CPID)
++ * per mode instead of SupportedProductTypes strings. */
++int build_manifest_check_compatibility_ids(plist_t build_manifest, irecv_device_t device)
++{
++	if (!device) return -1;
++	plist_t ids = plist_access_path(build_manifest, 2, "SupportedProductTypeIDs", "Recovery");
++	if (!ids || plist_get_node_type(ids) != PLIST_ARRAY) return -1;
++	uint64_t want = ((uint64_t)device->board_id << 24) | device->chip_id;
++	uint32_t i;
++	for (i = 0; i < plist_array_get_size(ids); i++) {
++		uint64_t v = 0;
++		plist_t n = plist_array_get_item(ids, i);
++		if (plist_get_node_type(n) == PLIST_INT) plist_get_uint_val(n, &v);
++		if (v == want) {
++			logger(LL_INFO, "Matched SupportedProductTypeIDs entry 0x%" PRIx64 "\n", v);
++			return 0;
++		}
++	}
++	return -1;
++}
++
+ void build_manifest_get_version_information(plist_t build_manifest, struct idevicerestore_client_t* client)
+ {
+ 	plist_t node = NULL;
+diff --git a/src/idevicerestore.h b/src/idevicerestore.h
+index ce8686f..1ce26d3 100644
+--- a/src/idevicerestore.h
++++ b/src/idevicerestore.h
+@@ -105,6 +105,7 @@ int get_recovery_os_local_policy_tss_response(
+ void fixup_tss(plist_t tss);
+ int build_manifest_get_identity_count(plist_t build_manifest);
+ int build_manifest_check_compatibility(plist_t build_manifest, const char* product);
++int build_manifest_check_compatibility_ids(plist_t build_manifest, irecv_device_t device);
+ void build_manifest_get_version_information(plist_t build_manifest, struct idevicerestore_client_t* client);
+ plist_t build_manifest_get_build_identity_for_model(plist_t build_manifest, const char *hardware_model);
+ plist_t build_manifest_get_build_identity_for_model_with_variant(plist_t build_manifest, const char *hardware_model, const char *variant, int exact);

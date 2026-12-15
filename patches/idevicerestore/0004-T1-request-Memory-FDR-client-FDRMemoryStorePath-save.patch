@@ -1,0 +1,48 @@
+From 1d8477fcc4b8cc20249698994a7a88aeb33403de Mon Sep 17 00:00:00 2001
+From: t1 <t1@localhost>
+Date: Tue, 15 Dec 2026 15:46:29 +0100
+Subject: [PATCH 4/5] T1: request Memory FDR client (FDRMemoryStorePath); save
+ single commit entry
+
+---
+ src/restore.c | 11 +++++++++++
+ src/t1.c      |  4 ++++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/src/restore.c b/src/restore.c
+index 1180d45..e059714 100644
+--- a/src/restore.c
++++ b/src/restore.c
+@@ -2455,6 +2455,17 @@ static int restore_t1_fdr_memory_commit(struct idevicerestore_client_t* client,
+ 		store = plist_dict_get_item(args, "FDRMemoryStoreData");
+ 		if (store) {
+ 			chosen = "Arguments.FDRMemoryStoreData";
++		} else if (plist_dict_get_size(args) == 1) {
++			/* restored builds argsDict with exactly one entry: the memory store */
++			plist_dict_iter it = NULL;
++			char* key = NULL;
++			plist_dict_new_iter(args, &it);
++			plist_dict_next_item(args, it, &key, &store);
++			free(it);
++			static char chosen_one[256];
++			snprintf(chosen_one, sizeof(chosen_one), "Arguments.%s", key ? key : "?");
++			chosen = chosen_one;
++			free(key);
+ 		} else {
+ 			plist_dict_iter it = NULL;
+ 			char* key = NULL;
+diff --git a/src/t1.c b/src/t1.c
+index 0766aa5..b4bee5d 100644
+--- a/src/t1.c
++++ b/src/t1.c
+@@ -169,6 +169,10 @@ void t1_apply_restore_options(plist_t opts)
+ 	plist_dict_set_item(opts, "ShouldRestoreSystemImage", plist_new_bool(0));
+ 	plist_dict_set_item(opts, "CreateFilesystemPartitions", plist_new_bool(0));
+ 	plist_dict_set_item(opts, "UpdateBaseband", plist_new_bool(0));
++	/* restored_external picks a "Memory" FDR client (instead of "Local", which
++	 * needs a writable filesystem) when this key is present at all; the store is
++	 * then handed to the host with FDRMemoryCommit. */
++	plist_dict_set_item(opts, "FDRMemoryStorePath", plist_new_string("memory"));
+ 	plist_dict_remove_item(opts, "SystemImage");
+ 	plist_dict_remove_item(opts, "RootToInstall");
+ 	plist_dict_remove_item(opts, "BootImageTagOverride");

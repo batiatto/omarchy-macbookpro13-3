@@ -1,0 +1,621 @@
+From 9b93fa5757254154a248ed101388e43637806cb9 Mon Sep 17 00:00:00 2001
+From: t1 <t1@localhost>
+Date: Tue, 15 Dec 2026 15:37:08 +0100
+Subject: [PATCH 3/5] T1: EmbeddedOS restore options, FDR commit/replay,
+ preflight capture, phase 14
+
+---
+ src/Makefile.am      |   1 +
+ src/idevicerestore.c |  11 ++
+ src/restore.c        | 122 ++++++++++++++++
+ src/t1.c             | 338 +++++++++++++++++++++++++++++++++++++++++++
+ src/t1.h             |  39 +++++
+ 5 files changed, 511 insertions(+)
+ create mode 100644 src/t1.c
+ create mode 100644 src/t1.h
+
+diff --git a/src/Makefile.am b/src/Makefile.am
+index 2b7084e..a011426 100644
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -29,6 +29,7 @@ bin_PROGRAMS = idevicerestore
+ 
+ idevicerestore_SOURCES = \
+ 	idevicerestore.c idevicerestore.h \
++	t1.c t1.h \
+ 	log.c log.h \
+ 	endianness.h \
+ 	common.c common.h \
+diff --git a/src/idevicerestore.c b/src/idevicerestore.c
+index f98b720..2c83045 100644
+--- a/src/idevicerestore.c
++++ b/src/idevicerestore.c
+@@ -54,6 +54,7 @@
+ #include "download.h"
+ #include "recovery.h"
+ #include "idevicerestore.h"
++#include "t1.h"
+ 
+ #ifdef HAVE_LIMERA1N
+ #include "limera1n.h"
+@@ -523,6 +524,10 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
+ 	logger(LL_INFO, "Device Product Version: %s\n", (client->device_version) ? client->device_version : "N/A");
+ 	logger(LL_INFO, "Device Product Build: %s\n", (client->device_build) ? client->device_build : "N/A");
+ 
++	if (t1_env("IDEVICERESTORE_T1_PHASE14")) {
++		return t1_phase14(client);
++	}
++
+ 	if (client->flags & FLAG_PWN) {
+ #ifdef HAVE_LIMERA1N
+ 		recovery_client_free(client);
+@@ -1328,6 +1333,12 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
+ 	if (client->flags & FLAG_QUIT) {
+ 		return -1;
+ 	}
++	if (t1_is_t1(client) && t1_env("IDEVICERESTORE_T1_PREFLIGHT_MEMBOOT_SAVE")) {
++		if (t1_preflight_capture(client, build_identity) < 0) {
++			logger(LL_ERROR, "T1 preflight capture failed, not continuing\n");
++			return -1;
++		}
++	}
+ 	if (client->flags & FLAG_SHSHONLY) {
+ 		if (!tss_enabled) {
+ 			logger(LL_INFO, "This device does not require a TSS record\n");
+diff --git a/src/restore.c b/src/restore.c
+index 877b4a8..1180d45 100644
+--- a/src/restore.c
++++ b/src/restore.c
+@@ -52,6 +52,7 @@
+ #include "ftab.h"
+ #include "ipsw.h"
+ #include "restore.h"
++#include "t1.h"
+ #include "common.h"
+ #include "endianness.h"
+ 
+@@ -1196,6 +1197,26 @@ int restore_send_root_ticket(struct idevicerestore_client_t* client, plist_t mes
+ 		free(data);
+ 	}
+ 
++	const char* t1_fdr_in = t1_env("IDEVICERESTORE_T1_FDR_INPUT");
++	if (t1_fdr_in) {
++		void* fdr_buf = NULL;
++		size_t fdr_len = 0;
++		plist_t fdr = NULL;
++		if (t1_read_file(t1_fdr_in, &fdr_buf, &fdr_len) < 0) {
++			plist_free(dict);
++			return -1;
++		}
++		plist_from_memory((const char*)fdr_buf, (uint32_t)fdr_len, &fdr, NULL);
++		free(fdr_buf);
++		if (!fdr) {
++			logger(LL_ERROR, "T1: FDR input is not a valid plist\n");
++			plist_free(dict);
++			return -1;
++		}
++		plist_dict_set_item(dict, "FDRMemoryStoreData", fdr);
++		logger(LL_INFO, "T1 FDR memory store added to RootTicket response (%zu bytes)\n", fdr_len);
++	}
++
+ 	restore_service_client_t service = _restore_get_service_client_for_data_request(client, message);
+ 	if (!service) {
+ 		logger(LL_ERROR, "%s: Unable to connect to service client\n", __func__);
+@@ -2418,6 +2439,95 @@ leave:
+ 	return res;
+ }
+ 
++/* T1: restored hands the host the device's FDR memory store to persist
++ * (on a Mac it ends up as EFI/APPLE/EMBEDDEDOS/FDRData). Save it, then ack. */
++static int restore_t1_fdr_memory_commit(struct idevicerestore_client_t* client, plist_t message)
++{
++	const char* out = t1_env("IDEVICERESTORE_T1_FDR_OUTPUT");
++	plist_t args = plist_dict_get_item(message, "Arguments");
++	plist_t store = NULL;
++	const char* chosen = "Arguments";
++
++	logger(LL_INFO, "T1 FDR memory store commit requested\n");
++	t1_log_plist_shape("FDRMemoryCommit", message, 3);
++
++	if (args && plist_get_node_type(args) == PLIST_DICT) {
++		store = plist_dict_get_item(args, "FDRMemoryStoreData");
++		if (store) {
++			chosen = "Arguments.FDRMemoryStoreData";
++		} else {
++			plist_dict_iter it = NULL;
++			char* key = NULL;
++			plist_t val = NULL;
++			plist_dict_new_iter(args, &it);
++			do {
++				key = NULL; val = NULL;
++				plist_dict_next_item(args, it, &key, &val);
++				if (key && strstr(key, "FDR") && val && (plist_get_node_type(val) == PLIST_DICT || plist_get_node_type(val) == PLIST_DATA)) {
++					static char chosen_buf[256];
++					snprintf(chosen_buf, sizeof(chosen_buf), "Arguments.%s", key);
++					chosen = chosen_buf;
++					store = val;
++					free(key);
++					break;
++				}
++				free(key);
++			} while (val);
++			free(it);
++			if (!store) store = args;
++		}
++	} else {
++		store = message;
++		chosen = "message";
++	}
++
++	if (out) {
++		char* bin = NULL;
++		uint32_t bin_len = 0;
++		if (plist_get_node_type(store) == PLIST_DATA) {
++			uint64_t n = 0;
++			const char* d = plist_get_data_ptr(store, &n);
++			bin = malloc(n);
++			if (bin) { memcpy(bin, d, n); bin_len = (uint32_t)n; }
++		} else {
++			plist_to_bin(store, &bin, &bin_len);
++		}
++		if (!bin || bin_len == 0 || t1_write_file_atomic(out, bin, bin_len) < 0) {
++			logger(LL_ERROR, "T1: could not save FDR memory store\n");
++			free(bin);
++			return -1;
++		}
++		free(bin);
++		/* keep the raw request too, for diagnosis (root-private) */
++		char raw_path[4096];
++		snprintf(raw_path, sizeof(raw_path), "%s.request", out);
++		char* raw = NULL;
++		uint32_t raw_len = 0;
++		plist_to_bin(message, &raw, &raw_len);
++		if (raw) { t1_write_file_atomic(raw_path, raw, raw_len); free(raw); }
++		logger(LL_INFO, "T1 FDR memory store saved from %s (%u bytes)\n", chosen, bin_len);
++	} else {
++		logger(LL_WARNING, "T1: FDRMemoryCommit received but IDEVICERESTORE_T1_FDR_OUTPUT is not set; not saved\n");
++	}
++
++	plist_t dict = plist_new_dict();
++	restore_service_client_t service = _restore_get_service_client_for_data_request(client, message);
++	if (!service) {
++		plist_free(dict);
++		logger(LL_ERROR, "%s: Unable to connect to service client\n", __func__);
++		return -1;
++	}
++	restored_error_t restore_error = _restore_service_send(service, dict, 0);
++	plist_free(dict);
++	_restore_service_free(service);
++	if (restore_error != RESTORE_E_SUCCESS) {
++		logger(LL_ERROR, "T1: acknowledging FDRMemoryCommit failed (%d)\n", restore_error);
++		return -1;
++	}
++	logger(LL_INFO, "T1 FDR memory store commit acknowledged\n");
++	return 0;
++}
++
+ int restore_send_fdr_trust_data(struct idevicerestore_client_t* client, plist_t message)
+ {
+ 	restored_error_t restore_error;
+@@ -4923,6 +5033,13 @@ logger(LL_DEBUG, "%s: type = %s\n", __func__, type);
+ 			}
+ 		}
+ 
++		else if (!strcmp(type, "FDRMemoryCommit")) {
++			if (restore_t1_fdr_memory_commit(client, message) < 0) {
++				logger(LL_ERROR, "Unable to handle FDRMemoryCommit\n");
++				return -1;
++			}
++		}
++
+ 		else if (!strcmp(type, "FUDData")) {
+ 			if(restore_send_image_data(client, message, "FUDImageList", "IsFUDFirmware", "FUDImageData") < 0) {
+ 				logger(LL_ERROR, "Unable to send FUD data\n");
+@@ -5031,6 +5148,7 @@ logger(LL_DEBUG, "%s: type = %s\n", __func__, type);
+ 		else {
+ 			// Unknown DataType!!
+ 			logger(LL_ERROR, "Unknown data request '%s' received\n", type);
++			t1_log_plist_shape("UnknownDataRequest", message, 2);
+ 			logger_dump_plist(LL_VERBOSE, message, 1);
+ 		}
+ 	}
+@@ -5608,6 +5726,10 @@ int restore_device(struct idevicerestore_client_t* client, plist_t build_identit
+ 	}
+ 	plist_dict_set_item(opts, "SystemPartitionPadding", spp);
+ 
++	if (t1_env("IDEVICERESTORE_T1_EMBEDDEDOS")) {
++		t1_apply_restore_options(opts);
++	}
++
+ 	// start the restore process
+ 	restore_error = restored_start_restore(restore, opts, client->restore->protocol_version);
+ 	if (restore_error != RESTORE_E_SUCCESS) {
+diff --git a/src/t1.c b/src/t1.c
+new file mode 100644
+index 0000000..0766aa5
+--- /dev/null
++++ b/src/t1.c
+@@ -0,0 +1,338 @@
++/*
++ * t1.c -- Apple T1 (iBridge1,1, x619ap) EmbeddedOS activation helpers.
++ * See t1.h for the environment variables. Never logs identifiers, tickets,
++ * nonces or FDR contents: only names, types and sizes.
++ */
++#ifdef HAVE_CONFIG_H
++#include <config.h>
++#endif
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/stat.h>
++
++#include <libirecovery.h>
++#include <libtatsu/tss.h>
++
++#include "idevicerestore.h"
++#include "common.h"
++#include "recovery.h"
++#include "log.h"
++#include "t1.h"
++
++const char* t1_env(const char* name)
++{
++	const char* v = getenv(name);
++	return (v && *v) ? v : NULL;
++}
++
++int t1_is_t1(struct idevicerestore_client_t* client)
++{
++	return client && client->device && client->device->chip_id == 0x8002
++		&& client->device->product_type && !strcmp(client->device->product_type, "iBridge1,1");
++}
++
++int t1_write_file_atomic(const char* path, const void* data, size_t len)
++{
++	char tmp[4096];
++	if (snprintf(tmp, sizeof(tmp), "%s.tmp.%d", path, (int)getpid()) >= (int)sizeof(tmp)) {
++		return -1;
++	}
++	int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_TRUNC, 0600);
++	if (fd < 0) {
++		logger(LL_ERROR, "T1: cannot create %s: %s\n", tmp, strerror(errno));
++		return -1;
++	}
++	const char* p = data;
++	size_t left = len;
++	while (left > 0) {
++		ssize_t w = write(fd, p, left);
++		if (w < 0) {
++			if (errno == EINTR) continue;
++			logger(LL_ERROR, "T1: write failed: %s\n", strerror(errno));
++			close(fd);
++			unlink(tmp);
++			return -1;
++		}
++		p += w;
++		left -= (size_t)w;
++	}
++	if (fsync(fd) < 0 || close(fd) < 0) {
++		unlink(tmp);
++		return -1;
++	}
++	if (rename(tmp, path) < 0) {
++		logger(LL_ERROR, "T1: rename failed: %s\n", strerror(errno));
++		unlink(tmp);
++		return -1;
++	}
++	chmod(path, 0600);
++	return 0;
++}
++
++int t1_read_file(const char* path, void** data, size_t* len)
++{
++	*data = NULL;
++	*len = 0;
++	FILE* f = fopen(path, "rb");
++	if (!f) {
++		logger(LL_ERROR, "T1: cannot open %s: %s\n", path, strerror(errno));
++		return -1;
++	}
++	struct stat st;
++	if (fstat(fileno(f), &st) < 0 || st.st_size <= 0) {
++		fclose(f);
++		logger(LL_ERROR, "T1: %s is empty\n", path);
++		return -1;
++	}
++	void* buf = malloc((size_t)st.st_size);
++	if (!buf) {
++		fclose(f);
++		return -1;
++	}
++	if (fread(buf, 1, (size_t)st.st_size, f) != (size_t)st.st_size) {
++		free(buf);
++		fclose(f);
++		return -1;
++	}
++	fclose(f);
++	*data = buf;
++	*len = (size_t)st.st_size;
++	return 0;
++}
++
++static const char* t1_type_name(plist_type t)
++{
++	switch (t) {
++	case PLIST_BOOLEAN: return "bool";
++	case PLIST_INT: return "int";
++	case PLIST_REAL: return "real";
++	case PLIST_STRING: return "string";
++	case PLIST_ARRAY: return "array";
++	case PLIST_DICT: return "dict";
++	case PLIST_DATE: return "date";
++	case PLIST_DATA: return "data";
++	case PLIST_KEY: return "key";
++	case PLIST_UID: return "uid";
++	case PLIST_NULL: return "null";
++	default: return "?";
++	}
++}
++
++/* Log the structure (key names, types, sizes) of a plist. No values. */
++void t1_log_plist_shape(const char* label, plist_t node, int depth)
++{
++	if (!node) {
++		logger(LL_INFO, "T1 shape %s: (null)\n", label);
++		return;
++	}
++	plist_type t = plist_get_node_type(node);
++	if (t == PLIST_DATA) {
++		uint64_t n = 0;
++		plist_get_data_ptr(node, &n);
++		logger(LL_INFO, "T1 shape %s: data[%llu]\n", label, (unsigned long long)n);
++	} else if (t == PLIST_ARRAY) {
++		logger(LL_INFO, "T1 shape %s: array[%u]\n", label, plist_array_get_size(node));
++	} else if (t != PLIST_DICT) {
++		logger(LL_INFO, "T1 shape %s: %s\n", label, t1_type_name(t));
++	} else {
++		logger(LL_INFO, "T1 shape %s: dict[%u]\n", label, plist_dict_get_size(node));
++		if (depth <= 0) return;
++		plist_dict_iter it = NULL;
++		plist_dict_new_iter(node, &it);
++		char* key = NULL;
++		plist_t val = NULL;
++		do {
++			key = NULL;
++			val = NULL;
++			plist_dict_next_item(node, it, &key, &val);
++			if (key) {
++				char sub[512];
++				snprintf(sub, sizeof(sub), "%s.%s", label, key);
++				t1_log_plist_shape(sub, val, depth - 1);
++				free(key);
++			}
++		} while (val);
++		free(it);
++	}
++}
++
++void t1_apply_restore_options(plist_t opts)
++{
++	plist_dict_set_item(opts, "ApBootstrapOnly", plist_new_bool(0));
++	plist_dict_set_item(opts, "PersonalizedDuringPreflight", plist_new_bool(1));
++	plist_dict_set_item(opts, "FlashNOR", plist_new_bool(1));
++	plist_dict_set_item(opts, "ShouldRestoreSystemImage", plist_new_bool(0));
++	plist_dict_set_item(opts, "CreateFilesystemPartitions", plist_new_bool(0));
++	plist_dict_set_item(opts, "UpdateBaseband", plist_new_bool(0));
++	plist_dict_remove_item(opts, "SystemImage");
++	plist_dict_remove_item(opts, "RootToInstall");
++	plist_dict_remove_item(opts, "BootImageTagOverride");
++	logger(LL_INFO, "T1 EmbeddedOS restore options applied (no filesystem, FlashNOR, ApBootstrapOnly=false)\n");
++}
++
++static const char* t1_memboot_components[] = { "OSRamdisk", "KernelCache", "DeviceTree", "SEP", NULL };
++
++int t1_preflight_capture(struct idevicerestore_client_t* client, plist_t build_identity)
++{
++	const char* memboot_out = t1_env("IDEVICERESTORE_T1_PREFLIGHT_MEMBOOT_SAVE");
++	const char* ticket_out = t1_env("IDEVICERESTORE_T1_PREFLIGHT_TICKET_SAVE");
++	if (!memboot_out && !ticket_out) {
++		return 0;
++	}
++	if (!memboot_out || !ticket_out) {
++		logger(LL_ERROR, "T1: preflight capture needs both MEMBOOT_SAVE and TICKET_SAVE (they must come from one TSS response)\n");
++		return -1;
++	}
++	if (!client->tss) {
++		logger(LL_ERROR, "T1: no TSS response to capture from\n");
++		return -1;
++	}
++
++	unsigned char* ticket = NULL;
++	unsigned int ticket_len = 0;
++	if (tss_response_get_ap_img4_ticket(client->tss, &ticket, &ticket_len) < 0 || !ticket || ticket_len == 0) {
++		logger(LL_ERROR, "T1: TSS response has no ApImg4Ticket\n");
++		return -1;
++	}
++
++	char* combined = NULL;
++	size_t combined_len = 0;
++	int i;
++	for (i = 0; t1_memboot_components[i]; i++) {
++		const char* comp = t1_memboot_components[i];
++		char* path = NULL;
++		void* raw = NULL;
++		size_t raw_len = 0;
++		void* pers = NULL;
++		size_t pers_len = 0;
++		if (build_identity_get_component_path(build_identity, comp, &path) < 0) {
++			logger(LL_ERROR, "T1: build identity has no %s\n", comp);
++			goto fail;
++		}
++		if (extract_component(client->ipsw, path, &raw, &raw_len) < 0) {
++			logger(LL_ERROR, "T1: cannot extract %s\n", comp);
++			free(path);
++			goto fail;
++		}
++		free(path);
++		if (personalize_component(client, comp, raw, raw_len, client->tss, &pers, &pers_len) < 0) {
++			logger(LL_ERROR, "T1: cannot personalize %s (missing from TSS response?)\n", comp);
++			free(raw);
++			goto fail;
++		}
++		free(raw);
++		char* grown = realloc(combined, combined_len + pers_len);
++		if (!grown) {
++			free(pers);
++			goto fail;
++		}
++		combined = grown;
++		memcpy(combined + combined_len, pers, pers_len);
++		combined_len += pers_len;
++		logger(LL_INFO, "T1 preflight: %s personalized, %zu bytes\n", comp, pers_len);
++		free(pers);
++	}
++
++	if (t1_write_file_atomic(memboot_out, combined, combined_len) < 0
++	    || t1_write_file_atomic(ticket_out, ticket, ticket_len) < 0) {
++		goto fail;
++	}
++	logger(LL_INFO, "T1 preflight-personalized combined.memboot saved: %zu bytes; ApImg4Ticket saved: %u bytes\n", combined_len, ticket_len);
++	free(combined);
++	free(ticket);
++	return 0;
++
++fail:
++	free(combined);
++	free(ticket);
++	return -1;
++}
++
++int t1_phase14(struct idevicerestore_client_t* client)
++{
++	const char* memboot_path = t1_env("IDEVICERESTORE_MEMBOOT_FILE");
++	const char* ticket_path = t1_env("IDEVICERESTORE_T1_APTICKET_FILE");
++	const char* boot_args = t1_env("IDEVICERESTORE_RESTORE_BOOT_ARGS");
++	void* image = NULL;
++	size_t image_len = 0;
++	void* ticket = NULL;
++	size_t ticket_len = 0;
++	irecv_error_t err;
++	int ret = -1;
++
++	if (!t1_is_t1(client)) {
++		logger(LL_ERROR, "T1 phase-14: device is not a T1 (iBridge1,1)\n");
++		return -1;
++	}
++	if (client->mode != MODE_RECOVERY) {
++		logger(LL_ERROR, "T1 phase-14: T1 must be in recovery (05ac:1281), it is in %s mode\n", client->mode->string);
++		return -1;
++	}
++	if (!memboot_path || !ticket_path) {
++		logger(LL_ERROR, "T1 phase-14: IDEVICERESTORE_MEMBOOT_FILE and IDEVICERESTORE_T1_APTICKET_FILE are required\n");
++		return -1;
++	}
++	if (t1_read_file(memboot_path, &image, &image_len) < 0 || t1_read_file(ticket_path, &ticket, &ticket_len) < 0) {
++		goto out;
++	}
++	logger(LL_INFO, "T1 phase-14: image %zu bytes, ticket %zu bytes\n", image_len, ticket_len);
++
++	if (!client->recovery && recovery_client_new(client) < 0) {
++		goto out;
++	}
++
++	/* 1. auto-boot=false + saveenv */
++	if (recovery_set_autoboot(client, 0) < 0) {
++		goto out;
++	}
++	logger(LL_INFO, "T1 phase-14: auto-boot=false saved\n");
++
++	/* 2. the AP ticket captured in the same preflight as the image */
++	err = irecv_send_buffer(client->recovery->client, ticket, ticket_len, 0);
++	if (err != IRECV_E_SUCCESS) {
++		logger(LL_ERROR, "T1 phase-14: sending ticket failed: %s\n", irecv_strerror(err));
++		goto out;
++	}
++	err = irecv_send_command(client->recovery->client, "ticket");
++	if (err != IRECV_E_SUCCESS) {
++		logger(LL_ERROR, "T1 phase-14: ticket command failed: %s\n", irecv_strerror(err));
++		goto out;
++	}
++	logger(LL_INFO, "T1 phase-14: ticket sent\n");
++
++	/* 3. the combined image */
++	err = irecv_send_buffer(client->recovery->client, image, image_len, 0);
++	if (err != IRECV_E_SUCCESS) {
++		logger(LL_ERROR, "T1 phase-14: sending image failed: %s\n", irecv_strerror(err));
++		goto out;
++	}
++	logger(LL_INFO, "T1 phase-14: image uploaded\n");
++
++	/* 4. boot-args */
++	if (boot_args) {
++		char cmd[512];
++		snprintf(cmd, sizeof(cmd), "setenv boot-args %s", boot_args);
++		err = irecv_send_command(client->recovery->client, cmd);
++		if (err != IRECV_E_SUCCESS) {
++			logger(LL_ERROR, "T1 phase-14: setting boot-args failed: %s\n", irecv_strerror(err));
++			goto out;
++		}
++		logger(LL_INFO, "T1 phase-14: boot-args set: %s\n", boot_args);
++	}
++
++	/* 5. blind memboot (bRequest=1): the device leaves without answering */
++	err = irecv_send_command_breq(client->recovery->client, "memboot", 1);
++	logger(LL_INFO, "T1 phase-14: memboot dispatched (irecv status %d: %s)\n", err, irecv_strerror(err));
++	ret = 0;
++
++out:
++	recovery_client_free(client);
++	free(image);
++	free(ticket);
++	return ret;
++}
+diff --git a/src/t1.h b/src/t1.h
+new file mode 100644
+index 0000000..2d6b6c8
+--- /dev/null
++++ b/src/t1.h
+@@ -0,0 +1,39 @@
++/*
++ * t1.h -- Apple T1 (iBridge1,1, x619ap) EmbeddedOS activation helpers.
++ *
++ * All behaviour is opt-in through environment variables:
++ *   IDEVICERESTORE_T1_EMBEDDEDOS=1            T1-only restore options (no filesystem)
++ *   IDEVICERESTORE_T1_FDR_OUTPUT=PATH         save FDRMemoryCommit store (binary plist, 0600)
++ *   IDEVICERESTORE_T1_FDR_INPUT=PATH          send stored FDR as FDRMemoryStoreData with RootTicket
++ *   IDEVICERESTORE_T1_PREFLIGHT_MEMBOOT_SAVE=PATH  save personalized OSRamdisk+KernelCache+DeviceTree+SEP
++ *   IDEVICERESTORE_T1_PREFLIGHT_TICKET_SAVE=PATH   save the matching ApImg4Ticket
++ *   IDEVICERESTORE_T1_PHASE14=1               boot a saved image (needs the two files below)
++ *   IDEVICERESTORE_MEMBOOT_FILE=PATH
++ *   IDEVICERESTORE_T1_APTICKET_FILE=PATH
++ *   IDEVICERESTORE_RESTORE_BOOT_ARGS=ARGS     boot-args (restore and phase 14)
++ */
++#ifndef IDEVICERESTORE_T1_H
++#define IDEVICERESTORE_T1_H
++
++#include <stddef.h>
++#include <plist/plist.h>
++
++struct idevicerestore_client_t;
++
++const char* t1_env(const char* name);
++int t1_is_t1(struct idevicerestore_client_t* client);
++int t1_write_file_atomic(const char* path, const void* data, size_t len);
++int t1_read_file(const char* path, void** data, size_t* len);
++void t1_log_plist_shape(const char* label, plist_t node, int depth);
++
++/* Restore options for a T1-only EmbeddedOS restore (phase 11). */
++void t1_apply_restore_options(plist_t opts);
++
++/* Save personalized OSRamdisk|KernelCache|DeviceTree|SEP and the ApImg4Ticket
++ * from client->tss (the same TSS response the restore uses). */
++int t1_preflight_capture(struct idevicerestore_client_t* client, plist_t build_identity);
++
++/* Phase 14: auto-boot=false + saveenv, ticket, image, boot-args, blind memboot. */
++int t1_phase14(struct idevicerestore_client_t* client);
++
++#endif

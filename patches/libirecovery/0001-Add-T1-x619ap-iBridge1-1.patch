@@ -1,0 +1,21 @@
+From c3ecb25a735aeb43529a4051b7ed7fe92c9cfb42 Mon Sep 17 00:00:00 2001
+From: t1 <t1@localhost>
+Date: Tue, 15 Dec 2026 15:30:15 +0100
+Subject: [PATCH] Add T1 x619ap (iBridge1,1)
+
+---
+ src/libirecovery.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/libirecovery.c b/src/libirecovery.c
+index fc11d88..d006b7c 100644
+--- a/src/libirecovery.c
++++ b/src/libirecovery.c
+@@ -486,6 +486,7 @@ static struct irecv_device irecv_devices[] = {
+ 	/* Apple Silicon VMs (supported by Virtualization.framework on macOS 12) */
+ 	{ "VirtualMac2,1",  "vma2macosap",  0x20, 0xFE00, "Apple Virtual Machine 1" },
+ 	/* Apple T2 Coprocessor */
++	{ "iBridge1,1",	 "x619ap",   0x12, 0x8002, "Apple T1 MacBookPro13,2/13,3 (x619)" },
+ 	{ "iBridge2,1",	 "j137ap",   0x0A, 0x8012, "Apple T2 iMacPro1,1 (j137)" },
+ 	{ "iBridge2,3",	 "j680ap",   0x0B, 0x8012, "Apple T2 MacBookPro15,1 (j680)" },
+ 	{ "iBridge2,4",	 "j132ap",   0x0C, 0x8012, "Apple T2 MacBookPro15,2 (j132)" },

@@ -1,0 +1,7 @@
+work/
+*.log
+*.private*
+FDRData*
+*.memboot
+*.apticket
+*.shsh
