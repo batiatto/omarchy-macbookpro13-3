@@ -272,11 +272,22 @@ Last resort: an NVRAM reset at power-on (⌥⌘P R) also clears the variable.
 - makes Hyprland draw only on the Intel GPU (`AQ_DRM_DEVICES=/dev/dri/igpu`, from
   `~/.config/uwsm/env.d/30-macbook-igpu`, which applies only while the panel is on Intel);
 - powers the AMD **off** at every boot (`macbook-dgpu-off.service`, through `vga_switcheroo` and the
-  gmux), before greetd starts and while nothing has it open. Once it is off, the kernel refuses
-  to let apps open it.
+  gmux). It runs in the background and does not delay the login. It waits until Omarchy's boot
+  splash (`omarchy-splash-hold`, which holds every GPU for a few seconds) and the greeter have
+  let go of the AMD. A udev rule makes the AMD's device nodes root-only meanwhile, so browsers and
+  Mesa skip it. Once it is off, the kernel refuses to let anyone open it.
+
+Need the AMD for something heavy?
+
+```bash
+sudo scripts/macbook-gpu.sh dgpu-on     # power it up and let apps use it
+DRI_PRIME=1 some-program                # run one program on the AMD
+sudo scripts/macbook-gpu.sh dgpu-off    # when done (after closing it)
+```
 
 Verified on the MacBookPro13,3: `status` shows the panel on `i915`, `vga_switcheroo` reports
-`DIS: Off`, and the AMD's PCI config space reads `ff ff ff ff` (no power).
+`DIS: Off`, and the AMD's PCI config space reads `ff ff ff ff` (no power). It is switched off about
+4 s after the greeter appears, and boot userspace time stays at about 3.7 s.
 
 Safety nets: the service never powers off an AMD that is in use. `macbook.dgpu=on` on the kernel
 command line (Limine: press `e`) skips it for one boot. If an attempt ever hangs the machine, the
