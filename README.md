@@ -15,6 +15,8 @@ Linux alone, even after macOS was wiped and the T1 is stuck in recovery (`05ac:1
 | Suspend (sleep / lid close) | ✅ with the fix; ⚠️ the Touch Bar stays dark until the next reboot | [`scripts/macbook-suspend-fix.sh`](#suspend-sleep) |
 | Hibernation | ❌ hangs while entering it | — |
 | SSD TRIM through LUKS | ✅ with the script (off by default) | [`scripts/macbook-trim.sh`](#ssd-trim) |
+| Automatic keyboard backlight (T1 light sensor) | ✅ with the script | [`scripts/macbook-als.py`](#automatic-keyboard-backlight) |
+| Bluetooth firmware patch, Wi-Fi `clm_blob` | ➖ left out on purpose (closed Broadcom files) | [why](#left-out-on-purpose) |
 | Keyboard, trackpad, keyboard backlight, Wi-Fi, Bluetooth, Thunderbolt 3, NVMe | ✅ work out of the box | — |
 | Touch ID | ❌ not possible on Linux (lives inside the T1's secure enclave) | — |
 
@@ -343,6 +345,26 @@ enables the weekly `fstrim.timer`, and runs a first trim.
 Trade-off ([cryptsetup FAQ 5.19](https://gitlab.com/cryptsetup/cryptsetup/-/wikis/FrequentlyAskedQuestions)):
 someone holding the disk can see which blocks are unused, never their contents.
 
+## Automatic keyboard backlight
+
+The T1 has an ambient light sensor, which Linux exposes as an HID sensor (iio device `als`,
+`in_illuminance_raw`, in lux). `scripts/macbook-als.py install` runs a small service that
+lights the keyboard in the dark and switches it off in bright light: full at ≤ 10 lux, off at
+≥ 200 lux, on a log scale in between, smoothed. If you change the brightness yourself (or the
+lock screen turns it off), it backs off for 10 minutes, or until the room light changes 3×.
+When the sensor goes away (suspend, T1 reconnecting) it waits for it. Tune it with
+`--max`, `--dark` and `--bright` on `install`; `journalctl -u macbook-als` shows every change.
+
+## Left out on purpose
+
+This repo uses only open-source code and redistributable files. Two closed Broadcom files
+that some guides install are **not** used:
+
+- **Bluetooth patch** (`BCM20703A2*.hcd`): not in `linux-firmware`; only available extracted
+  from Apple or Windows drivers. Bluetooth works without it, on the chip's ROM firmware.
+- **Wi-Fi `brcmfmac43602-pcie.clm_blob`**: same story; without it the driver warns that some
+  channels may be unavailable. Wi-Fi works.
+
 ## Undo
 
 - Driver: `sudo systemctl disable t1-touchbar.service`, `sudo dkms remove apple-ib-drv/0.1 --all`,
@@ -354,6 +376,7 @@ someone holding the disk can see which blocks are unused, never their contents.
 - tb: `sudo systemctl disable --now tb && sudo systemctl enable t1-touchbar && sudo tb restore`,
   then remove `/etc/systemd/system/tb.service`, `/usr/local/lib/tb`, `/usr/local/bin/tb`.
 - TRIM: `sudo scripts/macbook-trim.sh remove`.
+- Keyboard light sensor: `sudo scripts/macbook-als.py remove`.
 - Suspend fix: `sudo scripts/macbook-suspend-fix.sh remove`; backup Escape: `scripts/macbook-esc-key.sh remove`.
 - Audio: `sudo dkms remove snd_hda_macbookpro/0.1 --all && sudo rm -rf /usr/src/snd_hda_macbookpro-0.1`, then reboot.
 
