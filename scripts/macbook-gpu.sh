@@ -8,6 +8,18 @@
 #   sudo macbook-gpu.sh try-intel   Intel for the NEXT boot only (auto-reverts after it)
 #   sudo macbook-gpu.sh confirm     keep Intel permanently (run while booted on Intel)
 #   sudo macbook-gpu.sh amd         back to AMD (the default) from the next boot
+#   sudo macbook-gpu.sh dgpu-off    power the AMD down now (only if nothing uses it)
+#   sudo macbook-gpu.sh dgpu-on     power it back up
+#
+# confirm also makes Hyprland use only the Intel GPU (/dev/dri/igpu, via
+# ~/.config/uwsm/env.d/30-macbook-igpu, active only while the panel is on Intel)
+# and enables macbook-dgpu-off.service, which powers the AMD down at every boot,
+# before the greeter starts (afterwards browsers and Mesa keep it open).
+# Escape hatches: add macbook.dgpu=on to the kernel command line (Limine: press
+# e) to skip it for one boot; if a power-off attempt ever hangs the machine, the
+# next boot notices and disables the service.
+# vga_switcheroo's OFF does not check for users, so dgpu-off refuses while any
+# process has the AMD's DRM nodes open.
 #
 # Trial mode: try-intel arms a flag; early in the next boot a service sets the
 # variable back to AMD (that boot still runs on Intel). If the screen stays black,
@@ -35,10 +47,83 @@ set_pref() { # 1 = Intel, 0 = AMD
 panel_gpu() { # which driver owns the connected internal panel
   for c in /sys/class/drm/card*-eDP-*; do
     [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+    [ -n "$(head -1 "$c/modes" 2>/dev/null)" ] || continue   # gmux fakes "connected" on the other GPU
     basename "$(readlink -f "$c/../device/driver")"
     return
   done
   echo none
+}
+
+amd_pci() {
+  for c in /sys/class/drm/card*; do
+    [ "$(basename "$(readlink -f "$c/device/driver")" 2>/dev/null)" = amdgpu ] && { readlink -f "$c/device"; return; }
+  done
+  return 0
+}
+
+amd_users() { # processes holding the AMD's card/render nodes
+  local dev nodes p f
+  dev=$(amd_pci); [ -n "$dev" ] || return 0
+  nodes=" $(for n in "$dev"/drm/*; do printf '/dev/dri/%s ' "$(basename "$n")"; done)"
+  for p in /proc/[0-9]*; do
+    for f in "$p"/fd/*; do
+      case "$nodes" in *" $(readlink "$f" 2>/dev/null) "*)
+        echo "$(basename "$p") $(cat "$p/comm" 2>/dev/null)"; break;; esac
+    done
+  done | sort -u
+}
+
+switcheroo() {
+  mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug
+  echo "$1" > /sys/kernel/debug/vgaswitcheroo/switch
+}
+
+dgpu_off() { # $1 = seconds to wait for users to go away
+  local t=0 users
+  [ "$(panel_gpu)" = i915 ] || { echo "panel is not on Intel; leaving the AMD on"; return 1; }
+  while users=$(amd_users); [ -n "$users" ]; do
+    if [ "$t" -ge "${1:-0}" ]; then
+      echo "AMD still in use, not powering it off:"; echo "$users" | sed 's/^/  /'; return 1
+    fi
+    sleep 5; t=$((t + 5))
+  done
+  switcheroo OFF
+  sleep 1
+  sed 's/^/  /' /sys/kernel/debug/vgaswitcheroo/switch
+}
+
+write_file() { # write_file PATH MODE  (content on stdin)
+  install -m "$2" /dev/stdin "$1"
+}
+
+install_igpu_only() {
+  printf '%s\n' '# /dev/dri/igpu -> the Intel GPU (a path without ":" for AQ_DRM_DEVICES)' \
+    'SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="i915", SYMLINK+="dri/igpu"' \
+    | write_file /etc/udev/rules.d/61-macbook-igpu.rules 0644
+  udevadm control --reload
+  udevadm trigger --subsystem-match=drm --action=add
+  local user="${SUDO_USER:-}" home
+  if [ -n "$user" ]; then
+    home=$(getent passwd "$user" | cut -d: -f6)
+    install -d -o "$user" -g "$(id -gn "$user")" "$home/.config/uwsm" "$home/.config/uwsm/env.d"
+    printf '%s\n' \
+      '# MacBookPro13,3: draw only on the Intel GPU while it drives the internal panel,' \
+      '# so the AMD can be powered off (scripts/macbook-gpu.sh). Move this file out of' \
+      '# env.d to undo.' \
+      'if [ -e /dev/dri/igpu ] && [ -n "$(cat /sys/class/drm/$(basename "$(readlink -f /dev/dri/igpu)")-eDP-*/modes 2>/dev/null)" ]; then' \
+      '  export AQ_DRM_DEVICES=/dev/dri/igpu' \
+      'fi' | write_file "$home/.config/uwsm/env.d/30-macbook-igpu" 0644
+    chown "$user:" "$home/.config/uwsm/env.d/30-macbook-igpu"
+  fi
+  printf '%s\n' '[Unit]' \
+    'Description=MacBook: power off the AMD dGPU while the Intel GPU drives the panel' \
+    'After=plymouth-quit-wait.service systemd-udev-settle.service' \
+    'Before=greetd.service display-manager.service' \
+    'ConditionKernelCommandLine=!macbook.dgpu=on' '' '[Service]' 'Type=oneshot' \
+    'ExecStart=/usr/local/sbin/macbook-gpu dgpu-auto' '' '[Install]' 'WantedBy=graphical.target' \
+    | write_file /etc/systemd/system/macbook-dgpu-off.service 0644
+  systemctl daemon-reload
+  systemctl enable macbook-dgpu-off.service >/dev/null 2>&1
 }
 
 install_self() {
@@ -90,15 +175,41 @@ case "${1:-status}" in
   confirm)
     need_root
     [ "$(panel_gpu)" = i915 ] || { echo "the panel is not on Intel right now; refusing to confirm"; exit 1; }
+    install_self
     set_pref 1
     rm -f "$STATE/trial" "$STATE/trial-booted"
+    install_igpu_only
     echo "Intel kept permanently (firmware preference: $(pref))"
+    echo "Hyprland will use only the Intel GPU from the next login, and the AMD is"
+    echo "powered off at every boot. Reboot, then: sudo macbook-gpu.sh status"
+    ;;
+  dgpu-off)
+    need_root
+    dgpu_off 0
+    ;;
+  dgpu-auto)   # macbook-dgpu-off.service: early, before the greeter (nobody uses the AMD yet)
+    if [ -e "$STATE/dgpu-off-attempt" ]; then   # last attempt never finished (freeze?)
+      echo "previous power-off attempt did not finish: disabling macbook-dgpu-off.service"
+      rm -f "$STATE/dgpu-off-attempt"
+      systemctl disable macbook-dgpu-off.service
+      exit 0
+    fi
+    for _ in $(seq 30); do [ -n "$(amd_pci)" ] && break; sleep 1; done   # amdgpu loaded?
+    install -d "$STATE"; touch "$STATE/dgpu-off-attempt"; sync
+    dgpu_off 20 || true
+    rm -f "$STATE/dgpu-off-attempt"; sync
+    ;;
+  dgpu-on)
+    need_root
+    switcheroo ON
+    echo "AMD dGPU powered on"
     ;;
   amd)
     need_root
     set_pref 0
     rm -f "$STATE/trial" "$STATE/trial-booted"
+    systemctl disable macbook-dgpu-off.service >/dev/null 2>&1 || true
     echo "AMD from the next boot (firmware preference: $(pref))"
     ;;
-  *) sed -n 2,17p "$0"; exit 1 ;;
+  *) sed -n "2,/^set -euo/{/^set -euo/!p}" "$0"; exit 1 ;;
 esac
