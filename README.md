@@ -122,6 +122,24 @@ driver is configured with `skip_acpi_power=1`.
 All of it is opt-in via environment variables; see `patches/idevicerestore/` and `src/t1.h` in
 the patched tree.
 
+## Bonus: speakers and microphone (Cirrus CS8409)
+
+These MacBook Pros use a Cirrus Logic CS8409 audio bridge. The kernel's built-in driver
+binds to it but has no Apple support, so the speakers stay silent.
+[davidjo/snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbookpro) adds the Apple
+support, but on kernel 7.3 it does not compile: `codec->jacktbl` changed from a `struct snd_array`
+to a linked list (`jacktbl`, `jacktbl_last`, `jacktbl_used`). `audio/snd-jacktbl-list.py` ports
+the three affected functions, mirroring the kernel's own `hda_jack.c`. It is applied
+automatically, only on kernels that need it.
+
+```bash
+sudo audio/install.sh    # DKMS, rebuilds on kernel updates; then reboot
+```
+
+Verified on the same MacBookPro13,3 with kernel `7.3.6-17-omarchy`: speakers and microphone work.
+Unlike upstream's `dkms.sh`, the DKMS source is a **real copy** in `/usr/src`, not a symlink to
+your clone. A symlink into `/tmp` is a common way for this driver to break after a reboot.
+
 ## Undo
 
 - Driver: `sudo systemctl disable t1-touchbar.service`, `sudo dkms remove apple-ib-drv/0.1 --all`,
@@ -129,6 +147,7 @@ the patched tree.
 - If the driver ever causes trouble at boot, add `modprobe.blacklist=apple_ibridge,apple_touchbar`
   to the kernel command line.
 - T1 files on EFI: delete `EFI/APPLE/EMBEDDEDOS` (the T1 goes back to recovery; Linux is unaffected).
+- Audio: `sudo dkms remove snd_hda_macbookpro/0.1 --all && sudo rm -rf /usr/src/snd_hda_macbookpro-0.1`, then reboot.
 
 ## Credits
 
