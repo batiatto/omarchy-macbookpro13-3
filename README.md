@@ -323,7 +323,8 @@ scripts/macbook-suspend-fix.sh status
 **Known limitation:** after waking, the Touch Bar stays **dark until the next reboot**. The T1
 is back on USB and `tb` runs, but the strip's panel has no power: it is switched on by the ACPI
 method `ASOC.SOCW(1)`, which hard-freezes T1 Macs and is therefore never called (the driver's
-`skip_acpi_power=1`). The keyboard's F-keys and media keys work as usual. Hibernation does not
+`skip_acpi_power=1`). Until you reboot there is no ESC, F-keys or media keys, because this
+keyboard has no physical top row. Hibernation does not
 work either: it hangs on entry.
 
 ## Undo
