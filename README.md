@@ -14,6 +14,7 @@ Linux alone, even after macOS was wiped and the T1 is stuck in recovery (`05ac:1
 | Intel GPU for the internal display, AMD powered off | ✅ less heat, more battery | [`scripts/macbook-gpu.sh`](#intel-gpu-instead-of-the-amd-radeon) |
 | Suspend (sleep / lid close) | ✅ with the fix; ⚠️ the Touch Bar stays dark until the next reboot | [`scripts/macbook-suspend-fix.sh`](#suspend-sleep) |
 | Hibernation | ❌ hangs while entering it | — |
+| SSD TRIM through LUKS | ✅ with the script (off by default) | [`scripts/macbook-trim.sh`](#ssd-trim) |
 | Keyboard, trackpad, keyboard backlight, Wi-Fi, Bluetooth, Thunderbolt 3, NVMe | ✅ work out of the box | — |
 | Touch ID | ❌ not possible on Linux (lives inside the T1's secure enclave) | — |
 
@@ -331,6 +332,17 @@ work either: it hangs on entry.
 **Alt + the key left of 1** (`` ` `` on US layouts, `º` on Spanish) send Escape. It adds a marked
 block to `~/.config/hypr/bindings.lua`; `scripts/macbook-esc-key.sh remove` takes it out.
 
+## SSD TRIM
+
+Omarchy encrypts the disk with LUKS2, and dm-crypt drops discard requests by default, so the
+SSD is never told which blocks are free (`lsblk --discard` shows `0B` for the mapping) and
+`fstrim.timer` is off. `scripts/macbook-trim.sh install` sets the persistent `allow-discards`
+flag in the LUKS2 header (asks for the disk passphrase once; no kernel command-line change),
+enables the weekly `fstrim.timer`, and runs a first trim.
+
+Trade-off ([cryptsetup FAQ 5.19](https://gitlab.com/cryptsetup/cryptsetup/-/wikis/FrequentlyAskedQuestions)):
+someone holding the disk can see which blocks are unused, never their contents.
+
 ## Undo
 
 - Driver: `sudo systemctl disable t1-touchbar.service`, `sudo dkms remove apple-ib-drv/0.1 --all`,
@@ -341,6 +353,7 @@ block to `~/.config/hypr/bindings.lua`; `scripts/macbook-esc-key.sh remove` take
 - GPU: `sudo scripts/macbook-gpu.sh amd`, then reboot.
 - tb: `sudo systemctl disable --now tb && sudo systemctl enable t1-touchbar && sudo tb restore`,
   then remove `/etc/systemd/system/tb.service`, `/usr/local/lib/tb`, `/usr/local/bin/tb`.
+- TRIM: `sudo scripts/macbook-trim.sh remove`.
 - Suspend fix: `sudo scripts/macbook-suspend-fix.sh remove`; backup Escape: `scripts/macbook-esc-key.sh remove`.
 - Audio: `sudo dkms remove snd_hda_macbookpro/0.1 --all && sudo rm -rf /usr/src/snd_hda_macbookpro-0.1`, then reboot.
 
